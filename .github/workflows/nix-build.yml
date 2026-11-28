@@ -12,7 +12,7 @@ jobs:
       # when it is unset, and builds that do not run in the sandbox use TMPDIR
       # for their build directory. The NixOS test driver binds its VM monitor
       # socket under that directory, and for the longer test names
-      # (vm-test-run-test-bundle-starts_ipc=rabbitmq-*) the path exceeds the
+      # (vm-test-run-test-bundle-starts-ipc-rabbitmq-*) the path exceeds the
       # 108-byte AF_UNIX limit. A short TMPDIR keeps it under the limit.
       TMPDIR: /tmp
 
