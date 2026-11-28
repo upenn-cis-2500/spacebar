@@ -7,6 +7,14 @@ on:
 jobs:
   build-nix:
     runs-on: ubuntu-latest
+    env:
+      # install-nix-action sets TMPDIR to $RUNNER_TEMP (/home/runner/work/_temp)
+      # when it is unset, and builds that do not run in the sandbox use TMPDIR
+      # for their build directory. The NixOS test driver binds its VM monitor
+      # socket under that directory, and for the longer test names
+      # (vm-test-run-test-bundle-starts_ipc=rabbitmq-*) the path exceeds the
+      # 108-byte AF_UNIX limit. A short TMPDIR keeps it under the limit.
+      TMPDIR: /tmp
 
     steps:
     - uses: actions/checkout@v4
