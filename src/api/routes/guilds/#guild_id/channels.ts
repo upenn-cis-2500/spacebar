@@ -21,6 +21,8 @@ import { route } from "@spacebar/api/util/handlers/route";
 import { Channel, Guild } from "@spacebar/database";
 import { ChannelUpdateEvent, emitEvent } from "@spacebar/util";
 import { ChannelCreateSchema, ChannelReorderSchema } from "@spacebar/schemas";
+import { HTTPError } from "lambert-server/HTTPError";
+import { In } from "typeorm";
 
 const router = Router({ mergeParams: true });
 
@@ -99,6 +101,21 @@ router.patch(
             where: { id: guild_id },
             select: { channel_ordering: true },
         });
+
+        // The MANAGE_CHANNELS check above is for the guild in the URL only, and the
+        // loops below load channels by id alone. Before changing anything, make sure
+        // every channel being moved, and every parent it is moved under, belongs to
+        // this guild; otherwise a manager of one guild could rearrange another's.
+        const referenced = [...new Set(body.flatMap((c) => (c.parent_id ? [c.id, c.parent_id] : [c.id])))];
+        const found = await Channel.find({
+            where: { id: In(referenced) },
+            select: { id: true, guild_id: true },
+        });
+        for (const id of referenced) {
+            const channel = found.find((c) => c.id === id);
+            if (!channel) throw new HTTPError("Channel could not be found", 404);
+            if (channel.guild_id !== guild_id) throw new HTTPError("Channel does not belong to this guild", 400);
+        }
 
         body = body.sort((a, b) => {
             const apos = a.position || (a.parent_id ? guild.channel_ordering.findIndex((_) => _ === a.parent_id) + 1 : 0);
