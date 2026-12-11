@@ -13,6 +13,7 @@ let
           ./package.json
           ./package-lock.json
           ./patches
+          ./scripts/client.js
         ]
       )
     );
@@ -34,6 +35,9 @@ pkgs.buildNpmPackage {
   src = filteredSrc;
   npmDeps = pkgs.importNpmLock { npmRoot = filteredSrc; };
   npmConfigHook = pkgs.importNpmLock.npmConfigHook;
+
+  # postinstall runs scripts/client.js; the web client isn't part of the nix build.
+  env.SKIP_CLIENT = "1";
 
   dontNpmBuild = true;
   makeCacheWritable = true;
