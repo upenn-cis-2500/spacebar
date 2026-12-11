@@ -80,7 +80,7 @@
         "pretty-quick": "^4.2.2",
         "ts-node": "^10.9.2",
         "typescript": "^6.0.3",
-        "typescript-json-schema": "^0.67.4"
+        "typescript-json-schema": "^0.67.1"
     },
     "dependencies": {
         "@spacebarchat/pion-webrtc": "^0.0.4",
@@ -144,7 +144,7 @@
         "jimp": "^1.6.1",
         "mailgun.js": "^13.2.0",
         "node-mailjet": "^6.0.11",
-        "nodemailer": "^8.0.11"
+        "nodemailer": "^10.6.6"
     },
     "overrides": {
         "typeorm": {
