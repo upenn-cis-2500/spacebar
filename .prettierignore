@@ -11,3 +11,4 @@ discord-response-samples
 src/util/migration/postgres-initial.ts
 temp
 scripts/schemaExclusions.json
+client

@@ -43,6 +43,46 @@ And with documentation on how to set up your own server [here](https://docs.spac
 
 ## [Contributing](https://docs.spacebar.chat/contributing/)
 
+## Web client (CIS 2500)
+
+This fork includes a modern web client, [penn-spacebar-client](https://github.com/upenn-cis-2500/penn-spacebar-client), as a git submodule in `client/`. The server serves it at `/app` from the same process.
+
+```bash
+git clone --recursive https://github.com/upenn-cis-2500/spacebar.git
+cd spacebar
+npm install     # also installs and builds the client (fetches the submodule if needed)
+npm start       # builds the server on first run, then serves everything on :3001
+```
+
+Open <http://localhost:3001>; it redirects to the client at `/app`.
+
+The server needs Postgres and its endpoint URLs. A minimal setup for local use:
+
+```bash
+# .env
+DATABASE=postgres://postgres:postgres@localhost:5432/spacebar
+CONFIG_PATH=./config.json
+```
+
+```json
+{
+    "general": { "serverName": "http://localhost:3001" },
+    "api": { "endpointPublic": "http://localhost:3001/api/v9" },
+    "cdn": { "endpointPublic": "http://localhost:3001", "endpointPrivate": "http://localhost:3001" },
+    "gateway": { "endpointPublic": "ws://localhost:3001" }
+}
+```
+
+Useful scripts:
+
+| Command | What it does |
+|---|---|
+| `npm run build:client` | Rebuild the client after changing it. |
+| `npm run dev:client` | Run the client with hot reload at http://localhost:5173/app/ against the server on :3001. |
+| `npm run setup:client` | Re-run the client install and build. |
+| `SKIP_CLIENT=1 npm install` | Install the server without the client. |
+| `CLIENT_DIR=none npm start` | Start without serving the client. |
+
 ## Clients
 
 You _should_ be able to use any client designed for Discord.com to connect to a Spacebar instance.
