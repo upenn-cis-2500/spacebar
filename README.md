@@ -75,13 +75,13 @@ CONFIG_PATH=./config.json
 
 Useful scripts:
 
-| Command | What it does |
-|---|---|
-| `npm run build:client` | Rebuild the client after changing it. |
-| `npm run dev:client` | Run the client with hot reload at http://localhost:5173/app/ against the server on :3001. |
-| `npm run setup:client` | Re-run the client install and build. |
-| `SKIP_CLIENT=1 npm install` | Install the server without the client. |
-| `CLIENT_DIR=none npm start` | Start without serving the client. |
+| Command                     | What it does                                                                              |
+| --------------------------- | ----------------------------------------------------------------------------------------- |
+| `npm run build:client`      | Rebuild the client after changing it.                                                     |
+| `npm run dev:client`        | Run the client with hot reload at http://localhost:5173/app/ against the server on :3001. |
+| `npm run setup:client`      | Re-run the client install and build.                                                      |
+| `SKIP_CLIENT=1 npm install` | Install the server without the client.                                                    |
+| `CLIENT_DIR=none npm start` | Start without serving the client.                                                         |
 
 ## Clients
 
