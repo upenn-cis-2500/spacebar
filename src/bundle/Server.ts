@@ -17,6 +17,7 @@
 */
 
 import http from "node:http";
+import path from "node:path";
 import fs from "node:fs";
 import cluster from "node:cluster";
 import morgan from "morgan";
@@ -37,6 +38,20 @@ const port = Number(process.env.PORT) || 3001;
 const wrtcWsPort = Number(process.env.WRTC_WS_PORT) || 3004;
 const production = process.env.NODE_ENV == "development" ? false : true;
 server.on("request", app);
+
+// Serve the web client (the `client/` submodule) at /app, if it has been built.
+// Override the location with CLIENT_DIR; set CLIENT_DIR=none to disable.
+const clientDir = path.resolve(process.env.CLIENT_DIR ?? path.join(__dirname, "..", "..", "client", "dist"));
+if (process.env.CLIENT_DIR !== "none" && fs.existsSync(path.join(clientDir, "index.html"))) {
+    app.use("/app/assets", express.static(path.join(clientDir, "assets"), { immutable: true, maxAge: "1y", fallthrough: false }));
+    app.use("/app", express.static(clientDir, { index: false }));
+    app.get(["/app", "/app/*splat"], (req, res) => {
+        res.set("Cache-Control", "no-cache");
+        res.sendFile(path.join(clientDir, "index.html"));
+    });
+    app.get("/", (req, res) => res.redirect("/app/"));
+    console.log(`[Server] Serving web client from ${clientDir} at /app`);
+}
 
 const api = new Api.SpacebarServer({ server, port, production, app });
 const cdn = new CDNServer({ server, port, production, app });
