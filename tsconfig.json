@@ -49,7 +49,7 @@
             "@spacebar/schemas": ["./src/schemas"], // Required for stable tsc, typescript-go doesn't need this
             "@spacebar/schemas*": ["./src/schemas*"],
             "lambert-server": ["./src/util/util/lambert-server"], // Required for stable tsc, typescript-go doesn't need this
-            "lambert-server*": ["./src/util/util/lambert-server*"],
+            "lambert-server*": ["./src/util/util/lambert-server*"]
         } /* Specify a set of entries that re-map imports to additional lookup locations. */,
         "rootDir": "./src", // Required as of TypeScript 7
         // "rootDirs": [],                                   /* Allow multiple folders to be treated as one when resolving modules. */

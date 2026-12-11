@@ -14,7 +14,7 @@ let
   isRabbitMqTest = lib.strings.hasPrefix "rabbitmq" withIpc;
 in
 {
-  name = "test-bundle-starts" + lib.optionalString (withIpc != "unix") ("_ipc=" + withIpc);
+  name = "test-bundle-starts" + lib.optionalString (withIpc != "unix") ("-ipc-" + withIpc);
   skipTypeCheck = true;
   skipLint = true;
   globalTimeout = 120;
