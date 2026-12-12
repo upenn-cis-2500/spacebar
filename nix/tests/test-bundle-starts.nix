@@ -25,7 +25,10 @@ let
   );
 in
 {
-  name = "test-bundle-starts" + lib.optionalString (withIpc != "unix") ("-ipc-" + withIpc);
+  # Keep this short: the VM's virtiofsd sockets live under the build directory,
+  # whose path includes this name, and AF_UNIX paths are limited to 108 bytes.
+  # "test-bundle-starts-ipc-rabbitmq-legacy" put them at exactly 108.
+  name = "bundle-starts" + lib.optionalString (withIpc != "unix") ("-" + withIpc);
   skipTypeCheck = true;
   skipLint = true;
   globalTimeout = 600; # 300; # 120
