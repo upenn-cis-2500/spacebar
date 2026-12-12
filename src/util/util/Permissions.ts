@@ -80,7 +80,7 @@ export class Permissions extends BitField {
         USE_EXTERNAL_APPS: BitFlag(50),
         PIN_MESSAGES: BitFlag(51),
         BYPASS_SLOWMODE: BitFlag(52),
-
+        MANAGE_OFFICIAL_MESSAGES: BitFlag(53),
         /**
          * CUSTOM PERMISSIONS ideas:
          * - allow user to dm members
@@ -151,11 +151,13 @@ export class Permissions extends BitField {
         user: { id: string; roles: string[]; communication_disabled_until: Date | null; flags: number };
         guild: { id: string; owner_id: string; roles: Role[] };
         channel?: {
+            guild_id?: string;
             overwrites?: ChannelPermissionOverwrite[];
             recipient_ids?: string[] | null;
             owner_id?: string;
         };
     }) {
+        if (channel?.guild_id && channel?.guild_id != guild.id) throw new HTTPError("Target channel does not belong to guild");
         if (user.id === "0") return new Permissions("ADMINISTRATOR"); // system user id
         if (guild?.owner_id === user.id) return new Permissions(Permissions.ALL);
 
@@ -175,20 +177,7 @@ export class Permissions extends BitField {
             if (channel?.owner_id === user.id) return new Permissions("ADMINISTRATOR");
             if (channel.recipient_ids.includes(user.id)) {
                 // Default dm permissions
-                return new Permissions([
-                    "VIEW_CHANNEL",
-                    "SEND_MESSAGES",
-                    "STREAM",
-                    "ADD_REACTIONS",
-                    "EMBED_LINKS",
-                    "ATTACH_FILES",
-                    "READ_MESSAGE_HISTORY",
-                    "MENTION_EVERYONE",
-                    "USE_EXTERNAL_EMOJIS",
-                    "CONNECT",
-                    "SPEAK",
-                    "MANAGE_CHANNELS",
-                ]);
+                return new Permissions(Permissions.DEFAULT_DM_PERMISSIONS);
             }
 
             return new Permissions();
@@ -225,7 +214,8 @@ export class Permissions extends BitField {
             Permissions.FLAGS.USE_EXTERNAL_EMOJIS |
             Permissions.FLAGS.CONNECT |
             Permissions.FLAGS.SPEAK |
-            Permissions.FLAGS.MANAGE_CHANNELS,
+            Permissions.FLAGS.MANAGE_CHANNELS |
+            Permissions.FLAGS.PIN_MESSAGES,
     );
     static ALL: Permissions = new Permissions(Object.values(Permissions.FLAGS).reduce((total, val) => total | val, BigInt(0)));
 }

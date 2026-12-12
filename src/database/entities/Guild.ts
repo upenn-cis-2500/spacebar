@@ -18,7 +18,20 @@
 
 import { Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId } from "typeorm";
 import { arrayRemove } from "@spacebar/extensions";
-import { Config, GuildWelcomeScreen, Snowflake, handleFile } from "@spacebar/util";
+import { Config, handleFile, Snowflake } from "@spacebar/util";
+import {
+    DiscoverableGuild,
+    DiscoveryCategory,
+    EmojiResponse,
+    GuildNsfwLevel,
+    GuildPremiumTier,
+    GuildProfileResponse,
+    GuildVerificationLevel,
+    GuildVisibilityLevel,
+    GuildWelcomeScreen,
+    IntegrationGuild,
+    StickerResponse,
+} from "@spacebar/schemas";
 import { Ban } from "./Ban";
 import { BaseClass } from "./BaseClass";
 import { Channel } from "./Channel";
@@ -31,6 +44,8 @@ import { Template } from "./Template";
 import { User } from "./User";
 import { VoiceState } from "./VoiceState";
 import { Webhook } from "./Webhook";
+import { Categories } from "./Categories";
+import { InviteGuild } from "@spacebar/schemas/api/guilds/Invite";
 // TODO: application_command_count, application_command_counts: {1: 0, 2: 0, 3: 0}
 // TODO: guild_scheduled_events
 // TODO: stage_instances
@@ -67,7 +82,7 @@ export class Guild extends BaseClass {
     @RelationId((guild: Guild) => guild.afk_channel)
     afk_channel_id?: string | null;
 
-    @JoinColumn({ name: "afk_channel_id" })
+    @JoinColumn({ name: "afk_channel_id", foreignKeyConstraintName: "FK_guild_afk_channel_id" })
     @ManyToOne(() => Channel)
     afk_channel?: Channel;
 
@@ -79,7 +94,7 @@ export class Guild extends BaseClass {
     // @Column({ nullable: true })
     // application?: string;
 
-    @JoinColumn({ name: "ban_ids" })
+    @JoinColumn({ name: "ban_ids", foreignKeyConstraintName: "FK_guild_ban_ids" })
     @OneToMany(() => Ban, (ban: Ban) => ban.guild, {
         cascade: true,
         orphanedRowAction: "delete",
@@ -105,8 +120,8 @@ export class Guild extends BaseClass {
     features: string[] = []; //TODO use enum
     //TODO: https://discord.com/developers/docs/resources/guild#guild-object-guild-features
 
-    @Column({ nullable: true })
-    primary_category_id?: string; // TODO: this was number?
+    @Column({ type: "int2", nullable: true })
+    primary_category_id?: number;
 
     @Column({ nullable: true })
     icon?: string;
@@ -136,7 +151,7 @@ export class Guild extends BaseClass {
     })
     members: Member[];
 
-    @JoinColumn({ name: "role_ids" })
+    @JoinColumn({ name: "role_ids", foreignKeyConstraintName: "FK_guild_role_ids" })
     @OneToMany(() => Role, (role: Role) => role.guild, {
         cascade: true,
         orphanedRowAction: "delete",
@@ -144,7 +159,7 @@ export class Guild extends BaseClass {
     })
     roles: Role[];
 
-    @JoinColumn({ name: "channel_ids" })
+    @JoinColumn({ name: "channel_ids", foreignKeyConstraintName: "FK_guild_channel_ids" })
     @OneToMany(() => Channel, (channel: Channel) => channel.guild, {
         cascade: true,
         orphanedRowAction: "delete",
@@ -155,11 +170,11 @@ export class Guild extends BaseClass {
     @RelationId((guild: Guild) => guild.template)
     template_id?: string;
 
-    @JoinColumn({ name: "template_id", referencedColumnName: "id" })
+    @JoinColumn({ name: "template_id", referencedColumnName: "id", foreignKeyConstraintName: "FK_guild_template_id" })
     @ManyToOne(() => Template)
     template: Template;
 
-    @JoinColumn({ name: "emoji_ids" })
+    @JoinColumn({ name: "emoji_ids", foreignKeyConstraintName: "FK_guild_emoji_ids" })
     @OneToMany(() => Emoji, (emoji: Emoji) => emoji.guild, {
         cascade: true,
         orphanedRowAction: "delete",
@@ -167,7 +182,7 @@ export class Guild extends BaseClass {
     })
     emojis: Emoji[];
 
-    @JoinColumn({ name: "sticker_ids" })
+    @JoinColumn({ name: "sticker_ids", foreignKeyConstraintName: "FK_guild_sticker_ids" })
     @OneToMany(() => Sticker, (sticker: Sticker) => sticker.guild, {
         cascade: true,
         orphanedRowAction: "delete",
@@ -175,7 +190,7 @@ export class Guild extends BaseClass {
     })
     stickers: Sticker[];
 
-    @JoinColumn({ name: "invite_ids" })
+    @JoinColumn({ name: "invite_ids", foreignKeyConstraintName: "FK_guild_invite_ids" })
     @OneToMany(() => Invite, (invite: Invite) => invite.guild, {
         cascade: true,
         orphanedRowAction: "delete",
@@ -183,7 +198,7 @@ export class Guild extends BaseClass {
     })
     invites: Invite[];
 
-    @JoinColumn({ name: "voice_state_ids" })
+    @JoinColumn({ name: "voice_state_ids", foreignKeyConstraintName: "FK_guild_voice_state_ids" })
     @OneToMany(() => VoiceState, (voicestate: VoiceState) => voicestate.guild, {
         cascade: true,
         orphanedRowAction: "delete",
@@ -191,7 +206,7 @@ export class Guild extends BaseClass {
     })
     voice_states: VoiceState[];
 
-    @JoinColumn({ name: "webhook_ids" })
+    @JoinColumn({ name: "webhook_ids", foreignKeyConstraintName: "FK_guild_webhook_ids" })
     @OneToMany(() => Webhook, (webhook: Webhook) => webhook.guild, {
         cascade: true,
         orphanedRowAction: "delete",
@@ -209,7 +224,7 @@ export class Guild extends BaseClass {
     @RelationId((guild: Guild) => guild.owner)
     owner_id?: string; // optional to allow for ownerless guilds
 
-    @JoinColumn({ name: "owner_id", referencedColumnName: "id" })
+    @JoinColumn({ name: "owner_id", referencedColumnName: "id", foreignKeyConstraintName: "FK_guild_owner_id" })
     @ManyToOne(() => User)
     owner?: User; // optional to allow for ownerless guilds
 
@@ -226,7 +241,7 @@ export class Guild extends BaseClass {
     @RelationId((guild: Guild) => guild.public_updates_channel)
     public_updates_channel_id: string | null;
 
-    @JoinColumn({ name: "public_updates_channel_id" })
+    @JoinColumn({ name: "public_updates_channel_id", foreignKeyConstraintName: "FK_guild_public_updates_channel_id" })
     @ManyToOne(() => Channel)
     public_updates_channel?: Channel;
 
@@ -234,7 +249,7 @@ export class Guild extends BaseClass {
     @RelationId((guild: Guild) => guild.rules_channel)
     rules_channel_id?: string | null;
 
-    @JoinColumn({ name: "rules_channel_id" })
+    @JoinColumn({ name: "rules_channel_id", foreignKeyConstraintName: "FK_guild_rules_channel_id" })
     @ManyToOne(() => Channel)
     rules_channel?: string;
 
@@ -248,7 +263,7 @@ export class Guild extends BaseClass {
     @RelationId((guild: Guild) => guild.system_channel)
     system_channel_id?: string | null;
 
-    @JoinColumn({ name: "system_channel_id" })
+    @JoinColumn({ name: "system_channel_id", foreignKeyConstraintName: "FK_guild_system_channel_id" })
     @ManyToOne(() => Channel)
     system_channel?: Channel;
 
@@ -271,7 +286,7 @@ export class Guild extends BaseClass {
     @RelationId((guild: Guild) => guild.widget_channel)
     widget_channel_id?: string;
 
-    @JoinColumn({ name: "widget_channel_id" })
+    @JoinColumn({ name: "widget_channel_id", foreignKeyConstraintName: "FK_guild_widget_channel_id" })
     @ManyToOne(() => Channel)
     widget_channel?: Channel;
 
@@ -298,49 +313,66 @@ export class Guild extends BaseClass {
     @Column({ select: false, type: "int8", array: true })
     channel_ordering: string[];
 
-    @Column()
+    @Column({ default: 0 })
     discovery_weight: number = 0;
 
-    @Column()
+    @Column({ default: false })
     discovery_excluded: boolean = false;
 
-    async ToGuildSource() {
-        if (!this.features.includes("DISCOVERABLE")) {
-            return null;
-        }
+    async toDiscoverableGuild(): Promise<DiscoverableGuild | null> {
         return {
             id: this.id,
             name: this.name,
-            icon: this.icon,
-            description: this.description,
-            banner: this.banner,
-            splash: this.splash,
-            discovery_splash: this.discovery_splash,
+            icon: this.icon ?? null,
+            description: this.description ?? null,
+            banner: this.banner ?? null,
+            splash: this.splash ?? null,
+            discovery_splash: this.discovery_splash ?? null,
             features: this.features,
             vanity_url_code: null,
             preferred_locale: this.preferred_locale || "en",
-            premium_subscription_count: this.premium_subscription_count,
-            approximate_member_count: await Member.countBy({
+            premium_subscription_count: this.premium_subscription_count ?? 0,
+            approximate_member_count: this.member_count ?? 1,
+            /*await Member.countBy({
                 guild_id: this.id,
-            }),
-            approximate_presence_count: await Member.countBy({
+            }),*/
+            approximate_presence_count: this.presence_count ?? 0,
+            /* await Member.countBy({
                 guild_id: this.id,
                 user: {
                     sessions: {
                         status: "online",
                     },
                 },
-            }),
-            emojis: this.emojis ?? undefined,
+            }),*/
+            emojis: (this.emojis?.map((e) => e.toJSON()) as EmojiResponse[]) ?? undefined,
             emoji_count: this.emojis ? this.emojis.length : undefined,
-            stickers: this.stickers ?? undefined,
+            stickers: (this.stickers?.map((s) => s.toJSON()) as StickerResponse[]) ?? undefined,
             sticker_count: this.stickers ? this.stickers.length : undefined,
             auto_removed: false,
-            primary_category_id: this.primary_category_id,
+            primary_category_id: this.primary_category_id!,
             keywords: [],
             is_published: false,
             reasons_to_join: [],
+            created_at: new Date(Snowflake.deconstruct(this.id).timestamp).toISOString(), // TODO: make column
+            primary_category: this.primary_category_id
+                ? ((
+                      await Categories.findOneOrFail({
+                          where: {
+                              id: this.primary_category_id!,
+                          },
+                      })
+                  ).toJSON() as DiscoveryCategory)
+                : undefined,
         };
+    }
+
+    toIntegrationGuild(): IntegrationGuild {
+        return {
+            id: this.id,
+            name: this.name,
+            icon: this.icon ?? null,
+        } satisfies IntegrationGuild;
     }
 
     static async createGuild(body: {
@@ -488,5 +520,49 @@ export class Guild extends BaseClass {
             template_id: undefined,
             presence_count: undefined,
         };
+    }
+
+    toInviteGuild(): InviteGuild {
+        return {
+            id: this.id,
+            name: this.name,
+            icon: this.icon ?? null,
+            description: this.description ?? null,
+            banner: this.banner ?? null,
+            splash: this.splash ?? null,
+            verification_level: this.verification_level ?? GuildVerificationLevel.NONE,
+            features: this.features,
+            vanity_url_code: null, //this.vanity_url_code, // TODO: store this in db?
+            premium_subscription_count: this.premium_subscription_count,
+            premium_tier: this.premium_tier ?? GuildPremiumTier.NONE,
+            nsfw: this.nsfw,
+            nsfw_level: this.nsfw_level ?? GuildNsfwLevel.DEFAULT,
+        } satisfies InviteGuild;
+    }
+
+    toGuildProfile(): GuildProfileResponse {
+        return {
+            id: this.id,
+            name: this.name,
+            icon_hash: this.icon ?? null,
+            member_count: this.member_count ?? 0,
+            online_count: this.presence_count ?? 0,
+            description: this.description ?? "",
+            brand_color_primary: undefined, // TODO
+            game_application_ids: [], // TODO
+            game_activity: {}, // TODO
+            tag: null, // TODO
+            badge: null, // TODO
+            badge_color_primary: "", // TODO
+            badge_color_secondary: "", // TODO
+            badge_hash: "", // TODO
+            traits: [], // TODO
+            features: this.features, // TODO: should we filter this?
+            visibility: GuildVisibilityLevel.PUBLIC, // TODO
+            custom_banner_hash: this.discovery_splash ?? null,
+            premium_subscription_count: this.premium_subscription_count ?? 0,
+            premium_tier: this.premium_tier ?? GuildPremiumTier.NONE,
+            banner_hash: null, // Deprecated, TODO: clan banner hash
+        } satisfies GuildProfileResponse;
     }
 }

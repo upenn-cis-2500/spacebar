@@ -50,6 +50,8 @@ import {
     Intents,
     OPCodes,
     OrmUtils,
+    getMostRelevantSession,
+    Presence,
     PresenceUpdateEvent,
     ReadyEventData,
     ReadyGuildDTO,
@@ -58,7 +60,19 @@ import {
     TraceNode,
     TraceRoot,
 } from "@spacebar/util";
-import { ChannelType, DefaultUserGuildSettings, DMChannel, IdentifySchema, PrivateUserProjection, PublicUser, PublicUserProjection } from "@spacebar/schemas";
+import {
+    ChannelType,
+    DefaultUserGuildSettings,
+    DMChannel,
+    getInvalidSchemaValues,
+    IdentifySchema,
+    PrivateStatus,
+    PrivateUserProjection,
+    PublicUser,
+    PublicUserProjection,
+    RelationshipType,
+    validateSchema,
+} from "@spacebar/schemas";
 import { check } from "./instanceOf";
 
 // TODO: user sharding
@@ -67,17 +81,29 @@ import { check } from "./instanceOf";
 export async function onIdentify(this: WebSocket, data: Payload) {
     const totalSw = Stopwatch.startNew();
     const taskSw = Stopwatch.startNew();
-    const gatewayShardName = `sb-gateway`;
+    const gatewayShardName = process.env.WORKER_NAME ?? `sb-gateway`;
 
     if (this.user_id) {
         // we've already identified
-        return this.close(CLOSECODES.Already_authenticated);
+        return this.rawSocket.close(CLOSECODES.Already_authenticated);
     }
 
     clearTimeout(this.readyTimeout);
 
     // Check payload matches schema
-    check.call(this, IdentifySchema, data.d);
+    try {
+        data.d = validateSchema<IdentifySchema>("IdentifySchema", data.d);
+    } catch (e) {
+        console.error("AJV validation of Identify schema failed:", e);
+        console.error("Provided values:");
+        if (Array.isArray(e))
+            for (const invalidSchemaValue of getInvalidSchemaValues(data.d, e)) {
+                console.error(`${invalidSchemaValue.instancePath}:`, invalidSchemaValue.value);
+            }
+
+        check.call(this, IdentifySchema, data.d);
+    }
+
     const identify: IdentifySchema = data.d;
 
     this.capabilities = new Capabilities(identify.capabilities || 0);
@@ -99,7 +125,7 @@ export async function onIdentify(this: WebSocket, data: Payload) {
     const user = tokenData.user;
     if (!user) {
         console.log(`[Gateway/${this.ipAddress}] Failed to identify user`);
-        return this.close(CLOSECODES.Authentication_failed);
+        return this.rawSocket.close(CLOSECODES.Authentication_failed);
     }
 
     this.user_id = user.id;
@@ -107,7 +133,7 @@ export async function onIdentify(this: WebSocket, data: Payload) {
     const userQueryTime = taskSw.getElapsedAndReset();
 
     // Check intents
-    if (!identify.intents) identify.intents = 0b11011111111111111111111111111111111n; // TODO: what is this number?
+    if (!identify.intents) identify.intents = 0b11011111111111111111111111111111111; // TODO: what is this number?
     this.intents = new Intents(identify.intents);
 
     // TODO: actually do intent things.
@@ -120,7 +146,7 @@ export async function onIdentify(this: WebSocket, data: Payload) {
         if (this.shard_count == null || this.shard_id == null || this.shard_id > this.shard_count || this.shard_id < 0 || this.shard_count <= 0) {
             // TODO: why do we even care about this right now?
             console.log(`[Gateway/${this.user_id}] Invalid sharding from ${user.id}: ${identify.shard}`);
-            return this.close(CLOSECODES.Invalid_shard);
+            return this.rawSocket.close(CLOSECODES.Invalid_shard);
         }
     }
     const validateIntentsAndShardingTime = taskSw.getElapsedAndReset();
@@ -323,6 +349,50 @@ export async function onIdentify(this: WebSocket, data: Payload) {
 
     const userMetaQueryTime = taskSw.getElapsedAndReset();
 
+    const friendPresenceUserIds = [...new Set(relationships.filter((relationship) => relationship.type === RelationshipType.FRIEND).map((relationship) => relationship.to_id))];
+    const { result: friendPresenceSessions, elapsed: friendPresenceSessionsQueryTime } = await timePromise(() =>
+        friendPresenceUserIds.length === 0
+            ? Promise.resolve([] as Session[])
+            : getDatabase()!
+                  .getRepository(Session)
+                  .find({
+                      where: {
+                          user_id: In(friendPresenceUserIds),
+                          is_admin_session: false,
+                          // "unknown" isn't part of PrivateStatus, but clients can send it on identify, so guard against it having been persisted
+                          status: Not(In(["offline", "invisible", "unknown"] as PrivateStatus[])),
+                      },
+                      relations: { user: true },
+                      select: {
+                          user_id: true,
+                          status: true,
+                          activities: true,
+                          client_status: true,
+                          user: Object.fromEntries(PublicUserProjection.map((x) => [x, true])),
+                      },
+                  }),
+    );
+
+    const { result: friendPresences, elapsed: generateFriendPresencesTime } = timeFunction<Presence[]>(() => {
+        const sessionsByUserId = arrayGroupBy(friendPresenceSessions, (session) => session.user_id);
+
+        return friendPresenceUserIds.flatMap((userId) => {
+            const sessions = sessionsByUserId.get(userId);
+            if (!sessions?.length) return [];
+
+            const session = getMostRelevantSession(sessions);
+            return [
+                {
+                    user: session.user.toPublicUser(),
+                    status: session.getPublicStatus(),
+                    activities: session.activities,
+                    client_status: session.client_status,
+                    processed_at_timestamp: session.last_seen?.getTime() ?? new Date(0).getTime(), // TODO: does this have a different meaning?
+                },
+            ];
+        });
+    });
+
     const memberGuildIds = members.map((m) => m.guild_id);
 
     // select relations
@@ -383,6 +453,9 @@ export async function onIdentify(this: WebSocket, data: Payload) {
         timePromise(() =>
             ThreadMember.find({
                 where: { member_idx: In(members.map(({ index }) => index)) },
+                relations: {
+                    member: true,
+                },
             }),
         ),
         timePromise(() =>
@@ -390,6 +463,9 @@ export async function onIdentify(this: WebSocket, data: Payload) {
                 where: {
                     type: In([ChannelType.GUILD_NEWS_THREAD, ChannelType.GUILD_PUBLIC_THREAD]),
                     guild_id: In(memberGuildIds),
+                },
+                relations: {
+                    owner: true,
                 },
             }),
         ),
@@ -746,10 +822,12 @@ export async function onIdentify(this: WebSocket, data: Payload) {
         queryGuildsTime,
         guildRelationQueryTime,
         createUserSettingsTime,
+        friendPresenceSessionsQueryTime,
         mergedMembersTime,
         generateGuildsListTime,
         generateUserGuildSettingsTime,
         generateDmChannelsTime,
+        generateFriendPresencesTime,
         appendRelationshipsTime,
         findAndGenerateSessionReplaceTime,
         emitSessionsReplaceTime,
@@ -768,6 +846,7 @@ export async function onIdentify(this: WebSocket, data: Payload) {
                     sessionSaveTime,
                     sessionQueryTime,
                     relationshipQueryTime,
+                    friendPresenceSessionsQueryTime,
                     settingsQueryTime,
                     settingsProtosQueryTime,
                     applicationQueryTime,
@@ -845,28 +924,35 @@ export async function onIdentify(this: WebSocket, data: Payload) {
         }),
     );
 
-    const readySupplementalGuilds = (guilds.filter((guild) => !guild.unavailable) as Guild[]).map((guild) => ({
-        voice_states: guild.voice_states.map((state) => VoiceState.prototype.toPublicVoiceState.apply(state)),
-        id: guild.id,
-        embedded_activities: [],
-    }));
+    const readySupplementalGuilds = guilds.map((guild) => {
+        if (!("voice_states" in guild)) return { id: guild.id };
 
-    // TODO: ready supplemental
+        const availableGuild = guild as Guild;
+        return {
+            id: availableGuild.id,
+            voice_states: availableGuild.voice_states.map((state) => VoiceState.prototype.toPublicVoiceState.apply(state)),
+            // embedded_activities is the older name for the same field, kept for clients that still read it
+            embedded_activities: [],
+            activity_instances: [],
+        };
+    });
+
+    // TODO: ready supplemental - merged_members and guild presences are still empty
     await Send(this, {
         op: OPCodes.DISPATCH,
         t: EVENTEnum.ReadySupplemental,
         s: this.sequence++,
         d: {
+            guilds: readySupplementalGuilds, // { voice_states: [], id: string, embedded_activities: [], activity_instances: [] }
+            merged_members: guilds.map(() => []), // these merged members seem to be all users currently in vc in your guilds
             merged_presences: {
-                guilds: [],
-                friends: [],
+                friends: friendPresences,
+                guilds: guilds.map(() => []),
             },
-            // these merged members seem to be all users currently in vc in your guilds
-            merged_members: [],
             lazy_private_channels: [],
-            guilds: readySupplementalGuilds, // { voice_states: [], id: string, embedded_activities: [] }
             // embedded_activities are users currently in an activity?
             disclose: [], // Config.get().general.uniqueUsernames ? ["pomelo"] : []
+            game_invites: [],
         },
     });
 

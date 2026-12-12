@@ -16,11 +16,11 @@
 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { Column, Entity, JoinColumn, ManyToOne, RelationId } from "typeorm";
+import { Column, Entity, JoinColumn, ManyToOne, RelationId, Index } from "typeorm";
 
 import { BaseClass } from "./BaseClass";
 import { Guild } from "./Guild";
-import { RoleColors } from "@spacebar/schemas";
+import { RoleColors, RoleResponse, RoleTags } from "@spacebar/schemas";
 
 @Entity({
     name: "roles",
@@ -28,9 +28,10 @@ import { RoleColors } from "@spacebar/schemas";
 export class Role extends BaseClass {
     @Column()
     @RelationId((role: Role) => role.guild)
+    @Index("IDX_role_guild_id")
     guild_id: string;
 
-    @JoinColumn({ name: "guild_id" })
+    @JoinColumn({ name: "guild_id", foreignKeyConstraintName: "FK_role_guild_id" })
     @ManyToOne(() => Guild, (guild) => guild.roles, {
         onDelete: "CASCADE",
     })
@@ -64,11 +65,7 @@ export class Role extends BaseClass {
     unicode_emoji?: string;
 
     @Column({ type: "jsonb", nullable: true })
-    tags?: {
-        bot_id?: string;
-        integration_id?: string;
-        premium_subscriber?: boolean;
-    };
+    tags?: RoleTags;
 
     @Column({ default: 0 })
     flags: number;
@@ -76,9 +73,10 @@ export class Role extends BaseClass {
     @Column({ nullable: false, type: "jsonb" })
     colors: RoleColors;
 
-    toJSON(): Role {
+    toJSON(): RoleResponse {
         return {
             ...this,
+            description: null, // TODO: this seems to only be used for onboarding, cba
             tags: this.tags ?? undefined,
         };
     }

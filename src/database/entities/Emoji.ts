@@ -16,10 +16,11 @@
 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { Column, Entity, JoinColumn, ManyToOne, RelationId } from "typeorm";
-import { User } from "./index";
+import { Column, Entity, JoinColumn, ManyToOne, RelationId, Index } from "typeorm";
 import { BaseClass } from "./BaseClass";
+import { Application } from "./Application";
 import { Guild } from "./Guild";
+import { User } from "./User";
 
 @Entity({
     name: "emojis",
@@ -31,20 +32,32 @@ export class Emoji extends BaseClass {
     @Column()
     available: boolean; // whether this emoji can be used, may be false due to various reasons
 
-    @Column()
-    guild_id: string;
+    @Column({ nullable: true })
+    @Index("IDX_emoji_guild_id", { where: "guild_id IS NOT NULL" })
+    guild_id: string | null;
 
-    @JoinColumn({ name: "guild_id" })
+    @JoinColumn({ name: "guild_id", foreignKeyConstraintName: "FK_emoji_guild_id" })
     @ManyToOne(() => Guild, (guild) => guild.emojis, {
         onDelete: "CASCADE",
+        nullable: true,
     })
-    guild: Guild;
+    guild: Guild | null;
+
+    @Column({ nullable: true })
+    application_id: string | null;
+
+    @JoinColumn({ name: "application_id", foreignKeyConstraintName: "FK_emoji_application_id" })
+    @ManyToOne(() => Application, (application) => application.emojis, {
+        onDelete: "CASCADE",
+        nullable: true,
+    })
+    application: Application | null;
 
     @Column({ nullable: true })
     @RelationId((emoji: Emoji) => emoji.user)
     user_id: string;
 
-    @JoinColumn({ name: "user_id" })
+    @JoinColumn({ name: "user_id", foreignKeyConstraintName: "FK_emoji_user_id" })
     @ManyToOne(() => User)
     user: User;
 

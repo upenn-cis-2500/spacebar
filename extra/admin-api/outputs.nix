@@ -26,6 +26,16 @@ nixpkgs.lib.recursiveUpdate (
     {
       packages = {
         # Data mappings
+        Spacebar-DataMappings-AdminApi = buildSpacebarDotnetModule {
+          name = "Spacebar.DataMappings.AdminApi";
+          projectFile = "Spacebar.DataMappings.AdminApi.csproj";
+          nugetDeps = DataMappings/Spacebar.DataMappings.AdminApi/deps.json;
+          srcRoot = DataMappings/Spacebar.DataMappings.AdminApi;
+          projectReferences = [
+            proj.Spacebar-Models-Db
+            proj.Spacebar-Models-AdminApi
+          ];
+        };
         Spacebar-DataMappings-Generic = buildSpacebarDotnetModule {
           name = "Spacebar.DataMappings.Generic";
           projectFile = "Spacebar.DataMappings.Generic.csproj";
@@ -82,6 +92,12 @@ nixpkgs.lib.recursiveUpdate (
         };
 
         # Models
+        Spacebar-Models-Api = buildSpacebarDotnetModule {
+          name = "Spacebar.Models.Api";
+          projectFile = "Spacebar.Models.Api.csproj";
+          srcRoot = Models/Spacebar.Models.Api;
+          projectReferences = [ proj.Spacebar-Models-Generic ];
+        };
         Spacebar-Models-AdminApi = buildSpacebarDotnetModule {
           name = "Spacebar.Models.AdminApi";
           projectFile = "Spacebar.Models.AdminApi.csproj";
@@ -130,6 +146,37 @@ nixpkgs.lib.recursiveUpdate (
             proj.Spacebar-Interop-Cdn-Abstractions
           ];
         };
+        Spacebar-Sdk = buildSpacebarDotnetModule {
+          name = "Spacebar.Sdk";
+          projectFile = "Spacebar.Sdk.csproj";
+          srcRoot = Utilities/Spacebar.Sdk;
+          nugetDeps = Utilities/Spacebar.Sdk/deps.json;
+          packNupkg = true;
+          projectReferences = [
+            proj.Spacebar-Models-AdminApi
+            proj.Spacebar-Models-Api
+            proj.Spacebar-Models-Gateway
+            proj.Spacebar-Models-Generic
+          ];
+        };
+
+        # Tests
+        Spacebar-Tests = buildSpacebarDotnetModule {
+          name = "Spacebar.Tests";
+          nugetDeps = Tests/Spacebar.Tests/deps.json;
+          projectFile = "Spacebar.Tests.csproj";
+          srcRoot = ./Tests/Spacebar.Tests;
+          packNupkg = false;
+          projectReferences = [
+            proj.Spacebar-Models-AdminApi
+            proj.Spacebar-Models-Api
+            proj.Spacebar-Models-Config
+            proj.Spacebar-Models-Db
+            proj.Spacebar-Models-Gateway
+            proj.Spacebar-Models-Generic
+            proj.Spacebar-Sdk
+          ];
+        };
 
         # Main projects
         Spacebar-AdminApi = buildSpacebarDotnetModule {
@@ -139,6 +186,8 @@ nixpkgs.lib.recursiveUpdate (
           srcRoot = ./Spacebar.AdminApi;
           packNupkg = false;
           projectReferences = [
+            proj.Spacebar-DataMappings-AdminApi
+            proj.Spacebar-DataMappings-Generic
             proj.Spacebar-Interop-Authentication
             proj.Spacebar-Interop-Authentication-AspNetCore
             proj.Spacebar-Interop-Replication-Abstractions
@@ -189,6 +238,7 @@ nixpkgs.lib.recursiveUpdate (
             proj.Spacebar-Interop-Authentication-AspNetCore
             proj.Spacebar-Interop-Replication-Abstractions
             proj.Spacebar-Interop-Replication-UnixSocket
+            proj.Spacebar-Models-Api
             proj.Spacebar-Models-Config
             proj.Spacebar-Models-Db
             proj.Spacebar-Models-Gateway

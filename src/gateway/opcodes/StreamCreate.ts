@@ -20,11 +20,25 @@ import { Channel, Member, Stream, StreamSession, VoiceState } from "@spacebar/da
 import { genVoiceToken, Payload, WebSocket, generateStreamKey } from "@spacebar/gateway";
 import { Config, emitEvent, Snowflake, StreamCreateEvent, StreamServerUpdateEvent, VoiceStateUpdateEvent } from "@spacebar/util";
 import { check } from "./instanceOf";
-import { StreamCreateSchema } from "@spacebar/schemas";
+import { getInvalidSchemaValues, IdentifySchema, StreamCreateSchema, validateSchema } from "@spacebar/schemas";
 
 export async function onStreamCreate(this: WebSocket, data: Payload) {
     const startTime = Date.now();
-    check.call(this, StreamCreateSchema, data.d);
+
+    // Check payload matches schema
+    try {
+        data.d = validateSchema<StreamCreateSchema>("StreamCreateSchema", data.d);
+    } catch (e) {
+        console.error("AJV validation of StreamCreate schema failed:", e);
+        console.error("Provided values:");
+        if (Array.isArray(e))
+            for (const invalidSchemaValue of getInvalidSchemaValues(data.d, e)) {
+                console.error(`${invalidSchemaValue.instancePath}:`, invalidSchemaValue.value);
+            }
+
+        check.call(this, StreamCreateSchema, data.d);
+    }
+
     const body = data.d as StreamCreateSchema;
 
     if (body.channel_id.trim().length === 0) return;
@@ -38,7 +52,7 @@ export async function onStreamCreate(this: WebSocket, data: Payload) {
 
     if (body.guild_id) {
         voiceState.member = await Member.findOneOrFail({
-            where: { id: voiceState.user_id, guild_id: voiceState.guild_id },
+            where: { id: voiceState.user_id, guild_id: voiceState.guild_id! }, // TODO: dm calls?
             relations: { user: true, roles: true },
         });
     }
@@ -49,7 +63,7 @@ export async function onStreamCreate(this: WebSocket, data: Payload) {
         where: { id: body.channel_id },
     });
 
-    if (!channel || (body.type === "guild" && channel.guild_id != body.guild_id)) return this.close(4000, "invalid channel");
+    if (!channel || (body.type === "guild" && channel.guild_id != body.guild_id)) return this.rawSocket.close(4000, "invalid channel");
 
     // TODO: actually apply preferred_region from the event payload
     const regions = Config.get().regions;
@@ -119,7 +133,7 @@ export async function onStreamCreate(this: WebSocket, data: Payload) {
             ...voiceState.toPublicVoiceState(),
             member: voiceState.member.toPublicMember(),
         },
-        guild_id: voiceState.guild_id,
+        guild_id: voiceState.guild_id!, // TODO: figure out how this works for DM calls
         channel_id: voiceState.channel_id,
     } satisfies VoiceStateUpdateEvent);
 

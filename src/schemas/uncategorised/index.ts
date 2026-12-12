@@ -15,9 +15,9 @@
 	You should have received a copy of the GNU Affero General Public License
 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
+
 export * from "./ActivitySchema";
 export * from "./ApplicationAuthorizeSchema";
-export * from "./AutomodRuleSchema";
 export * from "./BackupCodesChallengeSchema";
 export * from "./BanCreateSchema";
 export * from "./BanModeratorSchema";
@@ -62,9 +62,6 @@ export * from "./PruneSchema";
 export * from "./PurgeSchema";
 export * from "./RefreshUrlsRequestSchema";
 export * from "./RegisterSchema";
-export * from "./RelationshipPostSchema";
-export * from "./RelationshipPatchSchema";
-export * from "./RelationshipPutSchema";
 export * from "./RequestGuildMembersSchema";
 export * from "./RoleModifySchema";
 export * from "./RolePositionUpdateSchema";
@@ -81,7 +78,6 @@ export * from "./UserDeleteSchema";
 export * from "./UserGuildSettingsSchema";
 export * from "./UserModifySchema";
 export * from "./UserNoteUpdateSchema";
-export * from "./UserProfileModifySchema";
 export * from "./VanityUrlSchema";
 export * from "./VerifyEmailSchema";
 export * from "./VoiceStateUpdateSchema";

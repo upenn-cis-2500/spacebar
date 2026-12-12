@@ -12,15 +12,28 @@
 let
   sb = import ../lib/mkEndpoint.nix;
   isRabbitMqTest = lib.strings.hasPrefix "rabbitmq" withIpc;
+
+  testBin = lib.getExe self.outputs.packages.${pkgs.stdenv.system}.Spacebar-Tests;
+  testConfigPath = pkgs.writeText "Spacebar-Tests-appsettings.json" (
+    builtins.toJSON {
+      Configuration = {
+        TestInstance = "http://localhost:3001";
+        RegisterConcurrentCount = 150;
+        OfflineMode = true;
+      };
+    }
+  );
 in
 {
   name = "test-bundle-starts" + lib.optionalString (withIpc != "unix") ("-ipc-" + withIpc);
   skipTypeCheck = true;
   skipLint = true;
-  globalTimeout = 120;
+  globalTimeout = 600; # 300; # 120
 
   nodes.machine = {
     imports = [ self.nixosModules.default ];
+
+    virtualisation.cores = 4;
 
     services.spacebarchat-server =
       let
@@ -34,13 +47,23 @@ in
             DATABASE = "postgres://postgres:postgres@127.0.0.1/spacebar";
             LOG_REQUESTS = "-"; # Log all requests
             LOG_VALIDATION_ERRORS = true;
+            LOG_API_ERRORS = true;
+            CDN_SIGNATURE_PATH = "${pkgs.writeText "cdnSig" "meow"}";
+            REQUEST_SIGNATURE_PATH = "${pkgs.writeText "reqSig" "meow"}";
           };
           ipcMethod = withIpc;
 
           settings = {
-            rabbitmq = {
-              host = lib.mkIf isRabbitMqTest "amqp://guest:guest@127.0.0.1:5672";
+            limits = {
+              rate.enabled = false;
+              absoluteRate = {
+                register.enabled = false;
+                sendMessage.enabled = false;
+              };
             };
+
+            rabbitmq.host = lib.mkIf isRabbitMqTest "amqp://guest:guest@127.0.0.1:5672";
+            security.cdnSignatureIncludeUserAgent = false;
           };
 
           nginx.enable = true;
@@ -49,6 +72,48 @@ in
       lib.trace ("Testing with config: " + builtins.toJSON cfg) cfg;
     services.nginx.enable = true;
     services.rabbitmq.enable = isRabbitMqTest;
+
+    # ...fix startup ordering
+    systemd.services =
+      let
+        services = [ "postgresql.service" ] ++ lib.optional (isRabbitMqTest) "rabbitmq.service";
+        serviceDef = {
+          after = services;
+          wants = services;
+        };
+      in
+      {
+        "spacebar-api" = serviceDef;
+        "spacebar-cdn" = serviceDef;
+        "spacebar-gateway" = serviceDef;
+        "spacebar-webrtc" = serviceDef;
+
+        "spacebar-tests" = {
+          documentation = [ "https://docs.spacebar.chat/" ];
+          wantedBy = [ "multi-user.target" ];
+          wants = [ "network-online.target" ];
+          after = [
+            "network-online.target"
+            "spacebar-api.service"
+            "spacebar-cdn.service"
+            "spacebar-gateway.service"
+          ];
+          requires = [
+            "spacebar-api.service"
+            "spacebar-cdn.service"
+            "spacebar-gateway.service"
+          ];
+          environment = {
+            TEST_APPSETTINGS_PATH = testConfigPath;
+          };
+          serviceConfig = {
+            ExecStart = "${testBin} -reporter verbose -parallelAlgorithm aggressive -maxThreads unlimited";
+            DynamicUser = true;
+            Restart = "no";
+          };
+        };
+      };
+
     services.postgresql = {
       enable = true;
       initdbArgs = [
@@ -92,5 +157,11 @@ in
     machine.succeed("curl -f http://api.sb.localhost/metrics")
     machine.succeed("curl -f http://gateway.sb.localhost/metrics")
     machine.succeed("curl -f http://cdn.sb.localhost/metrics")
+
+    machine.wait_for_unit("spacebar-tests")
+    machine.wait_until_fails("systemctl show spacebar-tests.service | grep 'SubState=running' -q") # ... wait for the unit to exit in any way
+
+    testUnitState = machine.get_unit_property("spacebar-tests.service", "SubState"); 
+    t.assertNotEqual("failed", testUnitState)
   '';
 }

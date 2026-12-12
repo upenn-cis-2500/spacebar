@@ -23,12 +23,12 @@ import cluster from "node:cluster";
 import morgan from "morgan";
 import express from "express";
 import { green, bold } from "picocolors";
-import * as Api from "@spacebar/api";
+import { SpacebarServer } from "@spacebar/api";
 import { CDNServer } from "@spacebar/cdn";
 import { initDatabase } from "@spacebar/database";
-import * as Gateway from "@spacebar/gateway";
+import { GatewayServer } from "@spacebar/gateway";
 import { Config } from "@spacebar/util";
-import * as Webrtc from "@spacebar/webrtc";
+import { WebrtcServer } from "@spacebar/webrtc";
 import { ProcessLifecycle } from "../util/util/ProcessLifecycle";
 import { Monitoring } from "../util/monitoring/Monitoring";
 
@@ -58,16 +58,16 @@ if (process.env.CLIENT_DIR !== "none" && fs.existsSync(path.join(clientDir, "ind
 // Browsers carry the #token fragment across the redirect.
 app.get("/reset-password", (req, res) => res.redirect("/app/reset-password"));
 
-const api = new Api.SpacebarServer({ server, port, production, app });
+const api = new SpacebarServer({ server, port, production, app });
 const cdn = new CDNServer({ server, port, production, app });
-const gateway = new Gateway.Server({ server, port, production });
-const webrtc = new Webrtc.Server({
+const gateway = new GatewayServer({ server, port, production, app });
+const webrtc = new WebrtcServer({
     server: undefined,
     port: wrtcWsPort,
     production,
 });
 
-ProcessLifecycle.eventEmitter.on("stopping", async () => {
+ProcessLifecycle.eventEmitter.once("stopping", async () => {
     await gateway.stop();
     await cdn.stop();
     await api.stop();

@@ -1,6 +1,6 @@
 /*
 	Spacebar: A FOSS re-implementation and extension of the Discord.com backend.
-	Copyright (C) 2023 Spacebar and Spacebar Contributors
+	Copyright (C) 2026 Spacebar and Spacebar Contributors
 	
 	This program is free software: you can redistribute it and/or modify
 	it under the terms of the GNU Affero General Public License as published
@@ -17,23 +17,48 @@
 */
 
 import { Router, Response, Request } from "express";
-import { HTTPError } from "lambert-server/HTTPError";
 import { fileTypeFromBuffer } from "file-type";
-import { storage, cache } from "../util";
+import { HTTPError } from "lambert-server/HTTPError";
+import { AvatarDecoration } from "@spacebar/database";
+import { storage, setCacheControl } from "../util";
 
 const router = Router({ mergeParams: true });
 
-router.get("/:avatar_decoration_data_asset", cache, async (req: Request, res: Response) => {
+router.get("/:avatar_decoration_data_asset", setCacheControl, async (req: Request, res: Response) => {
     const { avatar_decoration_data_asset } = req.params as { [key: string]: string };
     const path = `avatar-decoration-presets/${avatar_decoration_data_asset}`;
 
     const file = await storage.get(path);
-    if (!file) throw new HTTPError("not found", 404);
+    if (!file) {
+        if (!(await tryReturnFromCollectiblesShop(req, res, avatar_decoration_data_asset))) return;
+        else throw new HTTPError("not found", 404);
+    }
     const type = await fileTypeFromBuffer(file);
 
     res.set("Content-Type", type?.mime);
 
     return res.send(file);
 });
+
+async function tryReturnFromCollectiblesShop(req: Request, res: Response, avatar_decoration_data_asset: string) {
+    const coll = await AvatarDecoration.findOne({ where: { asset: avatar_decoration_data_asset } });
+    if (!coll) return false;
+
+    const basePath = `collectibles-shop/${coll.id}`;
+
+    let file: Buffer<ArrayBufferLike> | null;
+    if (await storage.exists(basePath + "/animated")) {
+        file = await storage.get(basePath + "/animated");
+    } else if (await storage.exists(basePath + "/static")) {
+        file = await storage.get(basePath + "/static");
+    } else return false;
+
+    const type = await fileTypeFromBuffer(file!);
+
+    res.set("Content-Type", type?.mime);
+
+    res.send(file);
+    return true;
+}
 
 export default router;

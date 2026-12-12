@@ -20,15 +20,15 @@ import net, { Socket } from "node:net";
 import fs, { FSWatcher } from "node:fs";
 import path from "node:path";
 import { red } from "picocolors";
-import { Gauge } from "prom-client";
-import { Stopwatch } from "@spacebar/extensions";
+import { Gauge } from "@prometheus-io/client";
+import { sleep, Stopwatch } from "@spacebar/extensions";
 import { Event } from "@spacebar/util";
 import { Monitoring } from "../../../monitoring/Monitoring";
 import { ProcessLifecycle } from "../../ProcessLifecycle";
 import { BaseEventWriter } from "./BaseEventWriter";
 
 export class UnixSocketWriter extends BaseEventWriter {
-    private static openConnectionsMetric: Gauge;
+    private static openConnectionsMetric: Gauge<"path">;
 
     socketPath: string;
     clients: { [key: string]: Socket } = {};
@@ -37,7 +37,7 @@ export class UnixSocketWriter extends BaseEventWriter {
     broadcastLock: Promise<void> = Promise.resolve();
     replayLock: Promise<void> = Promise.resolve();
     isInitializing = true;
-    openConnectionsMetric: Gauge.Internal<string>;
+    openConnectionsMetric: Gauge.Internal<"path">;
 
     constructor(socketPath: string) {
         super();
@@ -45,7 +45,7 @@ export class UnixSocketWriter extends BaseEventWriter {
 
         UnixSocketWriter.openConnectionsMetric = Monitoring.attachMetric(
             "spacebar_ipc_unix_writer_open_connection_count",
-            new Gauge({
+            new Gauge<"path">({
                 name: "spacebar_ipc_unix_writer_open_connection_count",
                 help: "Amount of open outbound connections on unix socket",
                 labelNames: ["path"],
@@ -60,7 +60,7 @@ export class UnixSocketWriter extends BaseEventWriter {
 
         console.log("[UnixSocketWriter] Unix socket writer initializing for", this.socketPath);
 
-        const connect = (file: string) => {
+        const connect = async (file: string) => {
             const fullPath = path.join(this.socketPath, file);
             const pid = Number(path.basename(file, ".sock"));
             console.log("[UnixSocketWriter] Attempting to connect to unix socket:", fullPath, "| proc:", getPidCmdline(pid) ?? red("No such pid: " + pid));
@@ -94,29 +94,60 @@ export class UnixSocketWriter extends BaseEventWriter {
                 return;
             }
 
-            try {
-                this.clients[fullPath] = net.createConnection(fullPath, () => {
-                    console.log("[UnixSocketWriter] Unix socket client connected to", fullPath);
-                    this.openConnectionsMetric.set(Object.entries(this.clients).length);
-                });
+            const tryConnect = () =>
+                new Promise((res, rej) => {
+                    try {
+                        this.clients[fullPath] = net.createConnection(fullPath, () => {
+                            console.log("[UnixSocketWriter] Unix socket client connected to", fullPath);
+                            this.openConnectionsMetric.set(Object.entries(this.clients).length);
+                        });
 
-                this.clients[fullPath].on("error", (err) => {
-                    console.error("[UnixSocketWriter] Unix socket client error on", fullPath, ":", err);
-                    // clean up after error
-                    if (this.clients[fullPath]) {
+                        this.clients[fullPath].on("error", (err) => {
+                            // clean up after error
+                            if (this.clients[fullPath]) {
+                                delete this.clients[fullPath];
+                            }
+
+                            console.error("[UnixSocketWriter] Unix socket client error on", fullPath, ":", summariseError(err));
+                            rej(err);
+                        });
+
+                        // handle clean socket closure
+                        this.clients[fullPath].on("close", (hadError) => {
+                            console.log("[UnixSocketWriter] Unix socket client closed:", fullPath, "- hadError:", hadError);
+                            delete this.clients[fullPath];
+                            this.openConnectionsMetric.set(Object.entries(this.clients).length);
+                        });
+                    } catch (e) {
+                        console.error("[UnixSocketWriter] Failed to create connection to", fullPath, ":", e);
                         delete this.clients[fullPath];
+                        rej(e as Error);
                     }
                 });
 
-                // handle clean socket closure
-                this.clients[fullPath].on("close", () => {
-                    console.log("[UnixSocketWriter] Unix socket client closed:", fullPath);
-                    delete this.clients[fullPath];
-                    this.openConnectionsMetric.set(Object.entries(this.clients).length);
-                });
-            } catch (e) {
-                console.error("[UnixSocketWriter] Failed to create connection to", fullPath, ":", e);
-                delete this.clients[fullPath];
+            let tries = 0;
+            let lastError: Error | undefined = undefined;
+            while (tries++ < 9) {
+                if (tries > 1) {
+                    const delay = Math.pow(tries, 3.5);
+                    console.warn("[UnixSocketWriter] Attemption connects to", fullPath, "have been failing... Trying again in", delay, "millis...");
+                    await sleep(delay);
+                }
+
+                try {
+                    await tryConnect();
+                    break;
+                } catch (e) {
+                    lastError = e as Error;
+                }
+            }
+
+            if (tries >= 10 && lastError !== undefined) {
+                console.error("[UnixSocketWriter] Exhausted all", tries, "attempts at connecting to", fullPath, "-", summariseError(lastError));
+                if ("code" in lastError && lastError.code == "ECONNREFUSED") {
+                    console.error("[UnixSocketWriter] Got ECONNREFUSED for socket", fullPath, " - assuming it is orphaned...");
+                    fs.unlinkSync(fullPath);
+                }
             }
         };
 
@@ -162,7 +193,7 @@ export class UnixSocketWriter extends BaseEventWriter {
             console.error("[UnixSocketWriter] Unix socket writer failed to read directory:", err);
         }
 
-        ProcessLifecycle.eventEmitter.on("stopped", async () => await this.close());
+        ProcessLifecycle.eventEmitter.once("stopped", async () => await this.close());
         this.isInitializing = false;
     }
 
@@ -254,4 +285,14 @@ function getPidCmdline(pid: number): string | null {
     } catch (e) {
         return null;
     }
+}
+
+function summariseError(err: Error) {
+    // we dont care about these:
+    if ("syscall" in err && err.syscall == "connect") {
+        if ("code" in err && err.code == "ECONNREFUSED") return "Error: " + err.message;
+        if ("code" in err && err.code == "ENOENT") return "Error: " + err.message;
+    }
+
+    return err;
 }

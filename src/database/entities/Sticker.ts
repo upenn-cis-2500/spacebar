@@ -16,7 +16,7 @@
 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { Column, Entity, JoinColumn, ManyToOne, RelationId } from "typeorm";
+import { Column, Entity, JoinColumn, ManyToOne, RelationId, Index } from "typeorm";
 import { BaseClass } from "./BaseClass";
 import { Guild } from "./Guild";
 import { User } from "./User";
@@ -42,7 +42,7 @@ export class Sticker extends BaseClass {
     @RelationId((sticker: Sticker) => sticker.pack)
     pack_id?: string;
 
-    @JoinColumn({ name: "pack_id" })
+    @JoinColumn({ name: "pack_id", foreignKeyConstraintName: "FK_sticker_pack_id" })
     @ManyToOne(() => require("./StickerPack").StickerPack, {
         onDelete: "CASCADE",
         nullable: true,
@@ -50,9 +50,10 @@ export class Sticker extends BaseClass {
     pack: import("./StickerPack").StickerPack;
 
     @Column({ nullable: true })
+    @Index("IDX_sticker_guild_id", { where: "guild_id IS NOT NULL" })
     guild_id?: string;
 
-    @JoinColumn({ name: "guild_id" })
+    @JoinColumn({ name: "guild_id", foreignKeyConstraintName: "FK_sticker_guild_id" })
     @ManyToOne(() => Guild, (guild) => guild.stickers, {
         onDelete: "CASCADE",
     })
@@ -61,7 +62,7 @@ export class Sticker extends BaseClass {
     @Column({ nullable: true })
     user_id?: string;
 
-    @JoinColumn({ name: "user_id" })
+    @JoinColumn({ name: "user_id", foreignKeyConstraintName: "FK_sticker_user_id" })
     @ManyToOne(() => User, {
         onDelete: "CASCADE",
     })

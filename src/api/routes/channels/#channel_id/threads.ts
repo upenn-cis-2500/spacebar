@@ -19,7 +19,8 @@
 import { Request, Response, Router } from "express";
 import { HTTPError } from "lambert-server/HTTPError";
 import { FindManyOptions, FindOptionsOrder, In, Like, ArrayContains, ArrayOverlap } from "typeorm";
-import { handleMessage, postHandleMessage, route, sendMessage } from "@spacebar/api/util";
+import { handleMessage, postHandleMessage, sendMessage } from "@spacebar/api/util";
+import { route } from "@spacebar/api/middlewares";
 import { Attachment, Channel, Member, Message, ReadState, ThreadMember, User } from "@spacebar/database";
 import { emitEvent, uploadFile, MessageCreateEvent, FieldErrors, getPermission, ChannelFlags } from "@spacebar/util";
 import { ChannelType, MessageType, ThreadCreationSchema, MessageCreateAttachment, MessageCreateCloudAttachment } from "@spacebar/schemas";
@@ -127,7 +128,7 @@ router.post(
             for (const currFile of files) {
                 try {
                     const file = await uploadFile(`/attachments/${channel.id}/${thread.id}`, currFile);
-                    attachments.push(Attachment.create(file));
+                    attachments.push(file);
                 } catch (error) {
                     return res.status(400).json({ message: error?.toString() });
                 }

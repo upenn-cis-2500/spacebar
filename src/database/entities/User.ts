@@ -17,10 +17,11 @@
 */
 
 import { Request } from "express";
-import { Column, Entity, JoinColumn, OneToMany, OneToOne } from "typeorm";
+import { Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, OneToOne, RelationId } from "typeorm";
 import { Config, Email, FieldErrors, Snowflake } from "@spacebar/util";
 import { Stopwatch, trimSpecial, Random } from "@spacebar/extensions";
 import { BaseClass } from "./BaseClass";
+import { AvatarDecoration } from "./AvatarDecoration";
 import { Channel } from "./Channel";
 import { ConnectedAccount } from "./ConnectedAccount";
 import { Member } from "./Member";
@@ -33,6 +34,7 @@ import {
     ChannelType,
     Collectibles,
     DisplayNameStyle,
+    PartialUser,
     PrimaryGuild,
     PrivateUserProjection,
     PublicUser,
@@ -147,14 +149,14 @@ export class User extends BaseClass {
     @OneToMany(() => Session, (session: Session) => session.user)
     sessions: Session[];
 
-    @JoinColumn({ name: "relationship_ids" })
+    @JoinColumn({ name: "relationship_ids", foreignKeyConstraintName: "FK_user_relationship_ids" })
     @OneToMany(() => Relationship, (relationship: Relationship) => relationship.from, {
         cascade: true,
         orphanedRowAction: "delete",
     })
     relationships: Relationship[];
 
-    @JoinColumn({ name: "connected_account_ids" })
+    @JoinColumn({ name: "connected_account_ids", foreignKeyConstraintName: "FK_user_connected_account_ids" })
     @OneToMany(() => ConnectedAccount, (account: ConnectedAccount) => account.user, {
         cascade: true,
         orphanedRowAction: "delete",
@@ -175,7 +177,7 @@ export class User extends BaseClass {
         orphanedRowAction: "delete",
         nullable: true,
     })
-    @JoinColumn()
+    @JoinColumn({ foreignKeyConstraintName: "FK_user_settings_index" })
     settings?: UserSettings;
 
     @OneToMany(() => SecurityKey, (key: SecurityKey) => key.user)
@@ -195,6 +197,14 @@ export class User extends BaseClass {
 
     @Column({ type: "jsonb", nullable: true })
     primary_guild?: PrimaryGuild;
+
+    @JoinColumn({ name: "avatar_decoration_id", foreignKeyConstraintName: "FK_user_avatar_decoration_id" })
+    @OneToOne(() => AvatarDecoration, { onDelete: "SET NULL", nullable: true })
+    avatar_decoration?: AvatarDecoration;
+
+    @Column({ type: "int8", nullable: true })
+    @RelationId((user: User) => user.avatar_decoration)
+    avatar_decoration_id?: string;
 
     // TODO: I don't like this method?
     validate() {
@@ -219,7 +229,31 @@ export class User extends BaseClass {
         PublicUserProjection.forEach((x) => {
             user[x] = this[x];
         });
+
+        if (this.avatar_decoration) (<PublicUser>user).avatar_decoration_data = this.avatar_decoration.toJSON();
+
         return user as PublicUser;
+    }
+
+    toPartialUser(): PartialUser {
+        return {
+            id: this.id,
+            username: this.username,
+            discriminator: this.discriminator,
+            global_name: undefined, // TODO when pomelo
+            avatar: this.avatar ?? null,
+            avatar_decoration_data: this.avatar_decoration
+                ? {
+                      ...this.avatar_decoration?.toJSON(),
+                      ...this.avatar_decoration_data,
+                  }
+                : null,
+            bot: this.bot,
+            system: this.system,
+            banner: this.banner,
+            accent_color: this.accent_color,
+            public_flags: this.public_flags,
+        } satisfies PartialUser;
     }
 
     toPrivateUser(extraFields: (keyof User)[] = []) {
@@ -229,6 +263,9 @@ export class User extends BaseClass {
         [...PrivateUserProjection, ...extraFields].forEach((x) => {
             user[x] = this[x];
         });
+
+        if (this.avatar_decoration) (<UserPrivate>user).avatar_decoration_data = this.avatar_decoration.toJSON();
+
         return user as UserPrivate;
     }
 

@@ -56,7 +56,7 @@ export class Message extends BaseClass {
     @Index()
     channel_id?: string;
 
-    @JoinColumn({ name: "channel_id" })
+    @JoinColumn({ name: "channel_id", foreignKeyConstraintName: "FK_message_channel_id" })
     @ManyToOne(() => Channel, {
         onDelete: "CASCADE",
     })
@@ -67,7 +67,7 @@ export class Message extends BaseClass {
     @JsonRemoveEmpty
     thread_id?: string;
 
-    @JoinColumn({ name: "thread_id" })
+    @JoinColumn({ name: "thread_id", foreignKeyConstraintName: "FK_message_thread_id" })
     @ManyToOne(() => Channel, {
         onDelete: "CASCADE",
     })
@@ -79,7 +79,7 @@ export class Message extends BaseClass {
     @JsonRemoveEmpty
     guild_id?: string;
 
-    @JoinColumn({ name: "guild_id" })
+    @JoinColumn({ name: "guild_id", foreignKeyConstraintName: "FK_message_guild_id" })
     @ManyToOne(() => Guild, {
         onDelete: "CASCADE",
     })
@@ -90,7 +90,7 @@ export class Message extends BaseClass {
     @Index()
     author_id?: string;
 
-    @JoinColumn({ name: "author_id", referencedColumnName: "id" })
+    @JoinColumn({ name: "author_id", referencedColumnName: "id", foreignKeyConstraintName: "FK_message_author_id" })
     @ManyToOne(() => User, {
         onDelete: "CASCADE",
     })
@@ -100,7 +100,7 @@ export class Message extends BaseClass {
     @RelationId((message: Message) => message.member)
     member_id?: string;
 
-    @JoinColumn({ name: "member_id", referencedColumnName: "id" })
+    @JoinColumn({ name: "member_id", referencedColumnName: "id", foreignKeyConstraintName: "FK_message_member_id" })
     @ManyToOne(() => User, {
         onDelete: "CASCADE",
     })
@@ -111,7 +111,7 @@ export class Message extends BaseClass {
     @JsonRemoveEmpty
     webhook_id?: string;
 
-    @JoinColumn({ name: "webhook_id" })
+    @JoinColumn({ name: "webhook_id", foreignKeyConstraintName: "FK_message_webhook_id" })
     @ManyToOne(() => Webhook)
     webhook?: Webhook;
 
@@ -119,7 +119,7 @@ export class Message extends BaseClass {
     @RelationId((message: Message) => message.application)
     application_id?: string;
 
-    @JoinColumn({ name: "application_id" })
+    @JoinColumn({ name: "application_id", foreignKeyConstraintName: "FK_message_application_id" })
     @ManyToOne(() => Application)
     application?: Application;
 
@@ -139,20 +139,68 @@ export class Message extends BaseClass {
     @Column({ nullable: true })
     mention_everyone?: boolean;
 
-    @JoinTable({ name: "message_user_mentions" })
+    @JoinTable({
+        name: "message_user_mentions",
+        joinColumn: {
+            name: "message_id",
+            referencedColumnName: "id",
+            foreignKeyConstraintName: "FK_message_mentions_message_id",
+        },
+        inverseJoinColumn: {
+            name: "user_id",
+            referencedColumnName: "id",
+            foreignKeyConstraintName: "FK_message_mentions_user_id",
+        },
+    })
     @ManyToMany(() => User)
     mentions: User[];
 
-    @JoinTable({ name: "message_role_mentions" })
+    @JoinTable({
+        name: "message_role_mentions",
+        joinColumn: {
+            name: "message_id",
+            referencedColumnName: "id",
+            foreignKeyConstraintName: "FK_message_role_mentions_message_id",
+        },
+        inverseJoinColumn: {
+            name: "role_id",
+            referencedColumnName: "id",
+            foreignKeyConstraintName: "FK_message_role_mentions_role_id",
+        },
+    })
     @ManyToMany(() => Role)
     mention_roles: Role[];
 
-    @JoinTable({ name: "message_channel_mentions" })
+    @JoinTable({
+        name: "message_channel_mentions",
+        joinColumn: {
+            name: "message_id",
+            referencedColumnName: "id",
+            foreignKeyConstraintName: "FK_message_channel_mentions_message_id",
+        },
+        inverseJoinColumn: {
+            name: "channel_id",
+            referencedColumnName: "id",
+            foreignKeyConstraintName: "FK_message_channel_mentions_channel_id",
+        },
+    })
     @ManyToMany(() => Channel)
     @JsonRemoveEmpty
     mention_channels: Channel[];
 
-    @JoinTable({ name: "message_stickers" })
+    @JoinTable({
+        name: "message_stickers",
+        joinColumn: {
+            name: "message_id",
+            referencedColumnName: "id",
+            foreignKeyConstraintName: "FK_message_stickers_message_id",
+        },
+        inverseJoinColumn: {
+            name: "sticker_id",
+            referencedColumnName: "id",
+            foreignKeyConstraintName: "FK_message_stickers_sticker_id",
+        },
+    })
     @ManyToMany(() => Sticker, { cascade: true, onDelete: "CASCADE" })
     @JsonRemoveEmpty
     sticker_items?: Sticker[];
@@ -203,7 +251,7 @@ export class Message extends BaseClass {
         type?: number; // 0 = DEFAULT, 1 = FORWARD
     };
 
-    @JoinColumn({ name: "message_reference_id" })
+    @JoinColumn({ name: "message_reference_id", foreignKeyConstraintName: "FK_message_message_reference_id" })
     @ManyToOne(() => Message, { onDelete: "SET NULL" })
     referenced_message?: Message | null;
 
@@ -293,7 +341,7 @@ export class Message extends BaseClass {
             nonce: this.nonce ?? undefined,
             tts: this.tts ?? false,
             guild: this.guild ?? undefined,
-            webhook: this.webhook ?? undefined,
+            webhook: this.webhook?.toMessageWebhook() ?? undefined,
             interaction: this.interaction ?? undefined,
             interaction_metadata: this.interaction_metadata ?? undefined,
             reactions: this.reactions ?? undefined,
@@ -301,7 +349,7 @@ export class Message extends BaseClass {
             message_reference: this.message_reference ?? undefined,
             mention_everyone: this.mention_everyone ?? false,
             author: {
-                ...(this.author?.toPublicUser() ?? undefined),
+                ...(this.author?.toPartialUser() ?? undefined),
                 // Webhooks
                 username: this.username ?? this.author?.username ?? null,
                 avatar: this.avatar ?? this.author?.avatar ?? null,
@@ -314,7 +362,7 @@ export class Message extends BaseClass {
             pinned: this.pinned,
             thread: this.thread ? this.thread.toJSON() : this.thread,
             referenced_message: this.referenced_message && !shallow ? this.referenced_message.toJSON(true) : undefined,
-        };
+        } satisfies PublicMessage;
     }
 
     toPartialMessage(): PartialMessage {
@@ -342,7 +390,7 @@ export class Message extends BaseClass {
                 embeds: this.embeds,
                 flags: this.flags,
                 mention_roles: this.mention_roles?.map((x) => x.id),
-                mentions: this.mentions.map((x) => x.toPublicUser() as unknown as PartialUser), // TODO: write a proper method for this
+                mentions: this.mentions.map((x) => x.toPartialUser()),
                 timestamp: this.timestamp,
                 type: this.type,
             },

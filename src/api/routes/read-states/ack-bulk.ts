@@ -17,7 +17,7 @@
 */
 
 import { Request, Response, Router } from "express";
-import { route } from "@spacebar/api/util/handlers/route";
+import { route } from "@spacebar/api/middlewares";
 import { ReadState } from "@spacebar/database";
 import { AckBulkSchema } from "@spacebar/schemas";
 
@@ -36,8 +36,6 @@ router.post(
     }),
     async (req: Request, res: Response) => {
         const body = req.body as AckBulkSchema;
-
-        // TODO: what is read_state_type ?
 
         await Promise.all([
             // for every new state

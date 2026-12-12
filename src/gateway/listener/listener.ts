@@ -19,7 +19,8 @@
 import { Channel as AMQChannel } from "amqplib";
 import { bgRedBright } from "picocolors";
 import { Ban, Member, Message, Recipient, Relationship } from "@spacebar/database";
-import { EVENTEnum, EventOpts, getPermission, listenEvent, ListenEventOpts, NewUrlUserSignatureData, Permissions, RabbitMQ } from "@spacebar/util";
+import { TimeSpan } from "@spacebar/extensions";
+import { EVENTEnum, EventOpts, getPermission, listenEvent, ListenEventOpts, NewUrlUserSignatureData, Permissions, RabbitMQ, Config } from "@spacebar/util";
 import { WebSocket } from "@spacebar/gateway";
 import { PublicMember, RelationshipType } from "@spacebar/schemas";
 import { CLOSECODES, OPCODES, Send } from "../util";
@@ -31,7 +32,9 @@ import { CLOSECODES, OPCODES, Send } from "../util";
 // Sharding: calculate if the current shard id matches the formula: shard_id = (guild_id >> 22) % num_shards
 // https://discord.com/developers/docs/topics/gateway#sharding
 
-export function handlePresenceUpdate(this: WebSocket, { event, acknowledge, data }: EventOpts) {
+export function handlePresenceUpdate(this: WebSocket, { event, acknowledge, data, cancel }: EventOpts) {
+    if (this.discarded) cancel?.();
+
     acknowledge?.();
     if (event === EVENTEnum.PresenceUpdate) {
         return Send(this, {
@@ -45,6 +48,40 @@ export function handlePresenceUpdate(this: WebSocket, { event, acknowledge, data
 
 // TODO: use already queried guilds/channels of Identify and don't fetch them again
 export async function setupListener(this: WebSocket) {
+    const opts: {
+        acknowledge: boolean;
+        channel?: AMQChannel & { queues?: unknown; ch?: number };
+    } = {
+        acknowledge: true,
+    };
+    this.listen_options = opts;
+
+    const handleChannelError = (err: unknown) => {
+        console.error(`[RabbitMQ] [user-${this.user_id}] Channel Error (Handled):`, err);
+    };
+
+    this.rawSocket.once("close", async () => {
+        console.log("[Gateway/listener] Handling connection close...");
+        this.closedAt = new Date();
+        setTimeout(this.discardAllState.bind(this), Config.get().gateway.discardStateAfterMs);
+
+        // wait for event consumer cancellation
+        for (const key in this.events) await this.events[key]();
+        console.log(`[Gateway/listener/${this.user_id}] Attempted to disable all event listeners...`);
+
+        for (const key in this.member_events) await this.member_events[key]();
+        console.log(`[Gateway/listener/${this.user_id}] Attempted to disable all member event listeners...`);
+
+        if (opts.channel) {
+            try {
+                await opts.channel.close();
+            } catch {
+                // Channel might already be closed
+            }
+            opts.channel.off("error", handleChannelError);
+        }
+    });
+
     const [members, recipients, relationships] = await Promise.all([
         Member.find({
             where: { id: this.user_id },
@@ -57,26 +94,16 @@ export async function setupListener(this: WebSocket) {
         Relationship.find({
             where: {
                 from_id: this.user_id,
-                type: RelationshipType.friends,
+                type: RelationshipType.FRIEND,
             },
         }),
     ]);
+    if (this.closedAt) return;
 
     const guilds = members.map((x) => x.guild);
     const dm_channels = recipients.map((x) => x.channel);
 
-    const opts: {
-        acknowledge: boolean;
-        channel?: AMQChannel & { queues?: unknown; ch?: number };
-    } = {
-        acknowledge: true,
-    };
-    this.listen_options = opts;
     const consumer = consume.bind(this);
-
-    const handleChannelError = (err: unknown) => {
-        console.error(`[RabbitMQ] [user-${this.user_id}] Channel Error (Handled):`, err);
-    };
 
     // Function to set up all event listeners (used for initial setup and reconnection)
     const setupEventListeners = async () => {
@@ -89,18 +116,18 @@ export async function setupListener(this: WebSocket) {
             console.log("[RabbitMQ] channel created: ", typeof opts.channel, "with channel id", opts.channel?.ch);
         }
 
-        this.events[this.user_id] = await listenEvent(this.user_id, consumer, opts);
-        this.events[this.session_id] = await listenEvent(this.session_id, consumer, opts);
+        this.internEvent(this.events, this.user_id, await listenEvent(this.user_id, consumer, opts));
+        this.internEvent(this.events, this.session_id, await listenEvent(this.session_id, consumer, opts));
 
         await Promise.all(
             relationships.map(async (relationship) => {
-                this.events[relationship.to_id] = await listenEvent(relationship.to_id, handlePresenceUpdate.bind(this), opts);
+                this.internEvent(this.events, relationship.to_id, await listenEvent(relationship.to_id, handlePresenceUpdate.bind(this), opts));
             }),
         );
 
         await Promise.all(
             dm_channels.map(async (channel) => {
-                this.events[channel.id] = await listenEvent(channel.id, consumer, opts);
+                this.internEvent(this.events, channel.id, await listenEvent(channel.id, consumer, opts));
             }),
         );
 
@@ -108,12 +135,12 @@ export async function setupListener(this: WebSocket) {
             guilds.map(async (guild) => {
                 const permission = await getPermission(this.user_id, guild.id);
                 this.permissions[guild.id] = permission;
-                this.events[guild.id] = await listenEvent(guild.id, consumer, opts);
+                this.internEvent(this.events, guild.id, await listenEvent(guild.id, consumer, opts));
 
                 await Promise.all(
                     guild.channels.map(async (channel) => {
                         if (permission.overwriteChannel(channel.permission_overwrites ?? []).has("VIEW_CHANNEL")) {
-                            this.events[channel.id] = await listenEvent(channel.id, consumer, opts);
+                            this.internEvent(this.events, channel.id, await listenEvent(channel.id, consumer, opts));
                         }
                     }),
                 );
@@ -139,7 +166,7 @@ export async function setupListener(this: WebSocket) {
         } catch (e) {
             console.error(`[RabbitMQ] [user-${this.user_id}] Failed to re-establish subscriptions:`, e);
             // close the WebSocket - will force client to reconnect and redo subscription setup
-            this.close(4000, "Failed to re-establish event subscriptions");
+            this.rawSocket.close(4000, "Failed to re-establish event subscriptions");
         }
     };
 
@@ -156,40 +183,24 @@ export async function setupListener(this: WebSocket) {
     RabbitMQ.on("reconnected", handleReconnect);
     RabbitMQ.on("disconnected", handleDisconnect);
 
-    this.once("close", async () => {
-        // Unsubscribe from RabbitMQ events
+    this.rawSocket.once("close", async () => {
         RabbitMQ.off("reconnected", handleReconnect);
         RabbitMQ.off("disconnected", handleDisconnect);
-
-        // wait for event consumer cancellation
-        await Promise.all(
-            Object.values(this.events).map((x) => {
-                if (x) return x();
-                else return Promise.resolve();
-            }),
-        );
-        await Promise.all(Object.values(this.member_events).map((x) => x()));
-
-        if (opts.channel) {
-            try {
-                await opts.channel.close();
-            } catch {
-                // Channel might already be closed
-            }
-            opts.channel.off("error", handleChannelError);
-        }
+        console.log(`[Gateway/${this.user_id}/listener] Disconnected RabbitMQ handlers, if any...`);
     });
 }
 
 // TODO: only subscribe for events that are in the connection intents
 async function consume(this: WebSocket, opts: EventOpts) {
     const { data, event } = opts;
-    const id = data.id as string;
+    const id = (opts.guild_id || opts.channel_id || opts.user_id || opts.session_id) as string;
     const permission = this.permissions[id] || new Permissions("ADMINISTRATOR"); // default permission for dm
 
     const consumer = consume.bind(this);
     const listenOpts = opts as ListenEventOpts;
     opts.acknowledge?.();
+
+    if (this.discarded) opts.cancel?.();
     // console.log("event", event);
 
     // deduplicate gateway messages
@@ -208,7 +219,7 @@ async function consume(this: WebSocket, opts: EventOpts) {
                 s: this.sequence++,
                 d: opts.reconnect_delay ?? opts.data ?? 1000,
             });
-            this.close(1000); // not a discord close code, standard WS "Normal Closure"
+            this.rawSocket.close(1000); // not a discord close code, standard WS "Normal Closure"
             return;
         case "SB_SESSION_REMOVE":
             // TODO: what do we even send here?
@@ -216,7 +227,7 @@ async function consume(this: WebSocket, opts: EventOpts) {
                 op: OPCODES.Invalid_Session,
                 s: this.sequence++,
             });
-            this.close(CLOSECODES.Invalid_session); // TODO: this is deprecated?
+            this.rawSocket.close(CLOSECODES.Invalid_session); // TODO: this is deprecated?
             return;
         default:
             // no special treatment
@@ -226,25 +237,21 @@ async function consume(this: WebSocket, opts: EventOpts) {
     // subscription managment
     switch (event) {
         case "GUILD_MEMBER_REMOVE":
-            this.member_events[data.user.id]?.();
-            delete this.member_events[data.user.id];
+            this.removeEvent(this.member_events, data.user.id);
             break;
         case "GUILD_MEMBER_ADD":
             if (this.member_events[data.user.id]) break; // already subscribed
-            this.member_events[data.user.id] = await listenEvent(data.user.id, handlePresenceUpdate.bind(this), this.listen_options);
-            break;
-        case "GUILD_MEMBER_UPDATE":
-            if (!this.member_events[data.user.id]) break;
-            await this.member_events[data.user.id]();
+            this.internEvent(this.member_events, data.user.id, await listenEvent(data.user.id, handlePresenceUpdate.bind(this), this.listen_options));
             break;
         case "RELATIONSHIP_REMOVE":
         case "CHANNEL_DELETE":
-        case "GUILD_DELETE":
-            this.events[id]?.();
-            delete this.events[id];
+        case "GUILD_DELETE": {
+            const removed_id = data.id as string;
+            if (!removed_id) break;
+            this.removeEvent(this.events, removed_id);
             if (event === "GUILD_DELETE" && this.ipAddress) {
                 const ban = await Ban.findOne({
-                    where: { guild_id: id, user_id: this.user_id },
+                    where: { guild_id: removed_id, user_id: this.user_id },
                 });
 
                 if (ban) {
@@ -253,30 +260,36 @@ async function consume(this: WebSocket, opts: EventOpts) {
                 }
             }
             break;
-        case "CHANNEL_CREATE":
+        }
+        case "CHANNEL_CREATE": {
             if (!permission.overwriteChannel(data.permission_overwrites).has("VIEW_CHANNEL")) return;
-            this.events[id] = await listenEvent(id, consumer, listenOpts);
+            const channel_id = data.id as string;
+            this.internEvent(this.events, channel_id, await listenEvent(channel_id, consumer, listenOpts));
             break;
+        }
         case "RELATIONSHIP_ADD":
-            this.events[data.user.id] = await listenEvent(data.user.id, handlePresenceUpdate.bind(this), this.listen_options);
+            // don't let a payload without a user object stop the dispatch below
+            if (data.user?.id) this.internEvent(this.events, data.user.id, await listenEvent(data.user.id, handlePresenceUpdate.bind(this), this.listen_options));
             break;
-        case "GUILD_CREATE":
+        case "GUILD_CREATE": {
+            const guild_id = data.id as string;
             await Promise.all([
                 ...data.channels.map(async ({ id }: { id: string }) => {
-                    this.events[id] = await listenEvent(id, consumer, listenOpts);
+                    this.internEvent(this.events, id, await listenEvent(id, consumer, listenOpts));
                 }),
-                listenEvent(id, consumer, listenOpts).then((ret) => (this.events[id] = ret)),
             ]);
+            await this.internEvent(this.events, guild_id, await listenEvent(guild_id, consumer, listenOpts));
             break;
+        }
         case "CHANNEL_UPDATE": {
-            const exists = this.events[id];
+            const channel_id = data.id as string;
+            const exists = channel_id in this.events;
             if (permission.overwriteChannel(data.permission_overwrites).has("VIEW_CHANNEL")) {
                 if (exists) break;
-                this.events[id] = await listenEvent(id, consumer, listenOpts);
+                this.internEvent(this.events, channel_id, await listenEvent(channel_id, consumer, listenOpts));
             } else {
                 if (!exists) return; // return -> do not send channel update events for hidden channels
-                opts.cancel(id);
-                delete this.events[id];
+                this.removeEvent(this.events, channel_id);
             }
             break;
         }
