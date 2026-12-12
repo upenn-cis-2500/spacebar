@@ -21,7 +21,7 @@
 */
 
 require("module-alias/register");
-const { Rights } = require("..");
+const { Rights } = require("@spacebar/util");
 
 const allRights = new Rights(1).bitfield;
 console.log(`All rights:`, allRights);

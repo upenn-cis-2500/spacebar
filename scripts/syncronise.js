@@ -27,7 +27,7 @@
 
 require("module-alias/register");
 require("dotenv").config({ quiet: true });
-const { initDatabase } = require("..");
+const { initDatabase } = require("@spacebar/database");
 
 (async () => {
     const db = await initDatabase();

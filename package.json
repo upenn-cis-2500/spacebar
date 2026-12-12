@@ -32,8 +32,8 @@
         "node:tests": "npm run build:src:tsgo && node -r dotenv/config -r module-alias/register --enable-source-maps --test --experimental-test-coverage dist/**/*.test.js",
         "apply:migrations": "node --enable-source-maps dist/apply-migrations.js"
     },
-    "main": "dist/bundle/index.js",
-    "types": "src/bundle/index.ts",
+    "main": "dist/bundle/start.js",
+    "types": "src/bundle/start.ts",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/spacebarchat/server.git"
