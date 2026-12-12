@@ -182,3 +182,15 @@ test("bots get hidden channels obfuscated, as on Discord", async () => {
     assert.ok((BigInt(hidden.flags) & CHANNEL_OBFUSCATED) !== 0n);
     assert.equal(hidden.topic, null);
 });
+
+test("webhook messages: numeric author.public_flags, and an unreachable avatar_url doesn't fail the send", async () => {
+    const hook = await must("POST", `/channels/${general.id}/webhooks`, owner, { name: "hook" });
+    const url = `/webhooks/${hook.id}/${hook.token}?wait=true`;
+    // The second message loads the webhook's user from the database, where public_flags is a bigint.
+    for (const content of ["first", "second"]) {
+        const msg = await must("POST", url, null, { content });
+        assert.equal(typeof msg.author.public_flags, "number", `${content}: public_flags is a number`);
+    }
+    const msg = await must("POST", url, null, { content: "with avatar", avatar_url: "http://unreachable.invalid/avatar.png" });
+    assert.equal(msg.content, "with avatar");
+});

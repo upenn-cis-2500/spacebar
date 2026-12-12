@@ -229,6 +229,8 @@ export class User extends BaseClass {
         PublicUserProjection.forEach((x) => {
             user[x] = this[x];
         });
+        // bigint column: Postgres returns a string, but Discord's public_flags is an integer
+        if (user.public_flags !== undefined && user.public_flags !== null) user.public_flags = Number(user.public_flags);
 
         if (this.avatar_decoration) (<PublicUser>user).avatar_decoration_data = this.avatar_decoration.toJSON();
 
@@ -252,7 +254,8 @@ export class User extends BaseClass {
             system: this.system,
             banner: this.banner,
             accent_color: this.accent_color,
-            public_flags: this.public_flags,
+            // bigint column: Postgres returns a string, but Discord's public_flags is an integer
+            public_flags: Number(this.public_flags ?? 0),
         } satisfies PartialUser;
     }
 

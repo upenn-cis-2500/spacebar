@@ -401,13 +401,20 @@ export async function handleMessage(opts: MessageOptions): Promise<Message> {
             message.author.username = message.username;
         }
         if (opts.avatar_url) {
-            const avatarData = await fetch(opts.avatar_url);
-            const base64 = await avatarData.arrayBuffer().then((x) => Buffer.from(x).toString("base64"));
+            // Discord never fails a webhook execution because avatar_url can't be loaded,
+            // so an unreachable or invalid avatar just leaves the webhook's default avatar.
+            try {
+                const avatarData = await fetch(opts.avatar_url);
+                if (!avatarData.ok) throw new Error(`HTTP ${avatarData.status}`);
+                const base64 = await avatarData.arrayBuffer().then((x) => Buffer.from(x).toString("base64"));
 
-            const dataUri = "data:" + avatarData.headers.get("content-type") + ";base64," + base64;
+                const dataUri = "data:" + avatarData.headers.get("content-type") + ";base64," + base64;
 
-            message.avatar = await handleFile(`/avatars/${opts.webhook_id}`, dataUri as string);
-            message.author.avatar = message.avatar;
+                message.avatar = await handleFile(`/avatars/${opts.webhook_id}`, dataUri as string);
+                message.author.avatar = message.avatar;
+            } catch (e) {
+                console.warn(`[Webhook ${opts.webhook_id}] Ignoring avatar_url ${opts.avatar_url}: ${e instanceof Error ? e.message : e}`);
+            }
         }
     } else {
         permission ||= await getPermission(opts.author_id, channel.guild_id, channel);
