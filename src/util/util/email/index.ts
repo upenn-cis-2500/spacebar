@@ -145,7 +145,17 @@ export const Email: {
      * @returns
      */
     sendMail: async function (type, user, email) {
-        if (!this.transporter) return;
+        if (!this.transporter) {
+            // No email provider is configured: log the mail (and any action link)
+            // to the server console instead of silently dropping it, so dev/lab
+            // instances can still complete email-driven flows like password reset.
+            console.log("[Email] No provider configured, logging mail instead of sending");
+            console.log(`[Email] To: ${email} (${type})`);
+            if (type != MailTypes.changePassword) {
+                console.log(`[Email] Action link: ${await this.generateLink(type, user.id)}`);
+            }
+            return;
+        }
 
         const htmlTemplateNames: { [key in MailTypes]: string } = {
             verifyEmail: "verify_email.html",

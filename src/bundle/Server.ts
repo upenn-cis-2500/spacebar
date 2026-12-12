@@ -53,6 +53,11 @@ if (process.env.CLIENT_DIR !== "none" && fs.existsSync(path.join(clientDir, "ind
     console.log(`[Server] Serving web client from ${clientDir} at /app`);
 }
 
+// Reset links generated for emails (see Email.generateLink) point at
+// {instance}/reset-password#token=... - hand them to the client's reset page.
+// Browsers carry the #token fragment across the redirect.
+app.get("/reset-password", (req, res) => res.redirect("/app/reset-password"));
+
 const api = new Api.SpacebarServer({ server, port, production, app });
 const cdn = new CDNServer({ server, port, production, app });
 const gateway = new Gateway.Server({ server, port, production });
