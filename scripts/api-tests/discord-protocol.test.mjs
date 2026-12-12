@@ -119,7 +119,10 @@ test("GET /guilds/:id/channels omits channels the member can't view", async () =
     assert.ok(asMember.some((c) => c.id === general.id));
     assert.ok(!asMember.some((c) => c.id === secret.id));
     const asOwner = await must("GET", `/guilds/${guild.id}/channels`, owner);
-    assert.ok(asOwner.some((c) => c.id === secret.id), "the owner still sees every channel");
+    assert.ok(
+        asOwner.some((c) => c.id === secret.id),
+        "the owner still sees every channel",
+    );
 });
 
 test("READY omits channels the member can't view", async () => {

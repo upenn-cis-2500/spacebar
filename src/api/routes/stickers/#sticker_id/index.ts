@@ -55,8 +55,9 @@ router.get(
         const guild = sticker?.guild;
 
         if (guild) {
-        res.json(showAllGuilds || guild.features.includes("DISCOVERABLE") ? await guild?.toDiscoverableGuild() : null);
-    }},
+            res.json(showAllGuilds || guild.features.includes("DISCOVERABLE") ? await guild?.toDiscoverableGuild() : null);
+        }
+    },
 );
 
 export default router;
