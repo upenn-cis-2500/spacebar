@@ -40,6 +40,7 @@ import {
     VoiceState,
 } from "@spacebar/database";
 import {
+    applyChannelVisibility,
     checkToken,
     Config,
     CurrentTokenFormatVersion,
@@ -50,6 +51,7 @@ import {
     Intents,
     OPCodes,
     OrmUtils,
+    Permissions,
     getMostRelevantSession,
     Presence,
     PresenceUpdateEvent,
@@ -127,6 +129,7 @@ export async function onIdentify(this: WebSocket, data: Payload) {
         console.log(`[Gateway/${this.ipAddress}] Failed to identify user`);
         return this.rawSocket.close(CLOSECODES.Authentication_failed);
     }
+    this.bot = !!user.bot;
 
     this.user_id = user.id;
     this.session = tokenData.session;
@@ -576,22 +579,25 @@ export async function onIdentify(this: WebSocket, data: Payload) {
 
     // Generate guilds list ( make them unavailable if user is bot )
     const guilds: GuildOrUnavailable[] = members.map((member) => {
-        member.guild.channels = (channelsByGuild.get(member.guild_id) ?? [])
-            /*
-   			//TODO maybe implement this correctly, by causing create and delete events for users who can newly view and not view the channels, along with doing these checks correctly, as they don't currently take into account that the owner of the guild is always able to view channels, with potentially other issues
-   			.filter((channel) => {
-				const perms = Permissions.finalPermission({
-					user: {
-						id: member.id,
-						roles: member.roles.map((x) => x.id),
-					},
-					guild: member.guild,
-					channel,
-				});
-
-				return perms.has("VIEW_CHANNEL");
-			})
-   			*/
+        // Users only receive the channels they can view; bots receive the rest obfuscated (as on Discord).
+        // Owners and administrators see everything: overwriteChannel() skips overwrites for them.
+        // @everyone's role id is the guild id; include it even if the member's role list omits it.
+        const memberRoleIds = [...new Set([member.guild.id, ...member.roles.map((x) => x.id)])];
+        const guildPermission = Permissions.finalPermission({
+            user: {
+                id: member.id,
+                roles: memberRoleIds,
+                communication_disabled_until: member.communication_disabled_until ?? null,
+                flags: Number(user.flags ?? 0),
+            },
+            guild: { id: member.guild.id, owner_id: member.guild.owner_id ?? "", roles: member.guild.roles ?? [] },
+        });
+        guildPermission.cache = { roles: memberRoleIds.map((id) => ({ id }) as Role), user_id: member.id };
+        member.guild.channels = applyChannelVisibility(
+            channelsByGuild.get(member.guild_id) ?? [],
+            (channel) => guildPermission.overwriteChannel(channel.permission_overwrites ?? []).has("VIEW_CHANNEL"),
+            !!user.bot,
+        )
             .map((channel) => {
                 channel.position = member.guild.channel_ordering.indexOf(channel.id);
                 return channel;

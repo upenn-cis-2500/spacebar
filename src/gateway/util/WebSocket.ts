@@ -71,6 +71,7 @@ export class WebSocket {
     listen_options: ListenEventOpts;
     capabilities?: Capabilities;
     large_threshold: number;
+    bot?: boolean;
     qos?: QoSPayload;
 
     internEvent(map: Record<string, () => Promise<unknown>>, key: string, handler: () => Promise<unknown>) {

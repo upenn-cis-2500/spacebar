@@ -42,6 +42,7 @@ export * from "./Token";
 export * from "./TraverseDirectory";
 export * from "./WebAuthn";
 export * from "./ChannelFlags";
+export * from "./ChannelVisibility";
 export * from "./Application";
 export * from "./NameValidation";
 export * from "./Version";

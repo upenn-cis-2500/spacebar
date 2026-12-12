@@ -18,12 +18,24 @@
 
 import { Channel as AMQChannel } from "amqplib";
 import { bgRedBright } from "picocolors";
-import { Ban, Member, Message, Recipient, Relationship } from "@spacebar/database";
+import { Ban, Channel, Member, Message, Recipient, Relationship, Role } from "@spacebar/database";
 import { TimeSpan } from "@spacebar/extensions";
-import { EVENTEnum, EventOpts, getPermission, listenEvent, ListenEventOpts, NewUrlUserSignatureData, Permissions, RabbitMQ, Config } from "@spacebar/util";
+import {
+    applyChannelVisibility,
+    EVENTEnum,
+    EventOpts,
+    getPermission,
+    GuildCreateEvent,
+    listenEvent,
+    ListenEventOpts,
+    NewUrlUserSignatureData,
+    Permissions,
+    RabbitMQ,
+    Config,
+} from "@spacebar/util";
 import { WebSocket } from "@spacebar/gateway";
-import { PublicMember, RelationshipType } from "@spacebar/schemas";
-import { CLOSECODES, OPCODES, Send } from "../util";
+import { ChannelPermissionOverwrite, PublicMember, RelationshipType } from "@spacebar/schemas";
+import { Capabilities, CLOSECODES, OPCODES, Send } from "../util";
 
 // TODO: close connection on Invalidated Token
 // TODO: check intent
@@ -192,7 +204,8 @@ export async function setupListener(this: WebSocket) {
 
 // TODO: only subscribe for events that are in the connection intents
 async function consume(this: WebSocket, opts: EventOpts) {
-    const { data, event } = opts;
+    const { event } = opts;
+    let { data } = opts;
     const id = (opts.guild_id || opts.channel_id || opts.user_id || opts.session_id) as string;
     const permission = this.permissions[id] || new Permissions("ADMINISTRATOR"); // default permission for dm
 
@@ -273,11 +286,27 @@ async function consume(this: WebSocket, opts: EventOpts) {
             break;
         case "GUILD_CREATE": {
             const guild_id = data.id as string;
-            await Promise.all([
-                ...data.channels.map(async ({ id }: { id: string }) => {
+            // Permissions for a guild joined mid-session: without this, events for the guild
+            // were checked against the ADMINISTRATOR fallback above.
+            // Computed from the event itself: the member row may not be committed yet when this arrives.
+            const guildPermission = guildPermissionFromEvent(data, this.user_id);
+            this.permissions[guild_id] = guildPermission;
+            const canView = (channel: { permission_overwrites?: ChannelPermissionOverwrite[] }) =>
+                guildPermission.overwriteChannel(channel.permission_overwrites ?? []).has("VIEW_CHANNEL");
+
+            // The event object can be shared between sessions, so build a copy rather than mutating it.
+            const { properties, ...rest } = data as { properties?: Record<string, unknown>; channels?: Channel[] };
+            const channels = applyChannelVisibility(rest.channels ?? [], canView, !!this.bot);
+            data =
+                properties && !this.capabilities?.has(Capabilities.FLAGS.CLIENT_STATE_V2)
+                    ? { ...properties, ...rest, channels } // classic GUILD_CREATE shape, as bots and most libraries expect
+                    : { ...data, channels };
+
+            await Promise.all(
+                (rest.channels ?? []).filter(canView).map(async ({ id }: { id: string }) => {
                     this.internEvent(this.events, id, await listenEvent(id, consumer, listenOpts));
                 }),
-            ]);
+            );
             await this.internEvent(this.events, guild_id, await listenEvent(guild_id, consumer, listenOpts));
             break;
         }
@@ -397,4 +426,24 @@ async function consume(this: WebSocket, opts: EventOpts) {
         d: data,
         s: this.sequence++,
     });
+}
+
+// The permissions a user has in a guild, from a GUILD_CREATE payload (either shape).
+function guildPermissionFromEvent(data: GuildCreateEvent["data"], user_id: string): Permissions {
+    const guild = data as unknown as {
+        id: string;
+        owner_id?: string;
+        properties?: { owner_id?: string };
+        roles?: Role[];
+        members?: { id?: string; user?: { id: string }; roles?: string[]; communication_disabled_until?: Date | null }[];
+    };
+    const member = guild.members?.find((m) => (m.user?.id ?? m.id) === user_id);
+    // @everyone's role id is the guild id
+    const roleIds = [...new Set([guild.id, ...(member?.roles ?? [])])];
+    const permission = Permissions.finalPermission({
+        user: { id: user_id, roles: roleIds, communication_disabled_until: member?.communication_disabled_until ?? null, flags: 0 },
+        guild: { id: guild.id, owner_id: guild.owner_id ?? guild.properties?.owner_id ?? "", roles: guild.roles ?? [] },
+    });
+    permission.cache = { roles: roleIds.map((id) => ({ id }) as Role), user_id };
+    return permission;
 }

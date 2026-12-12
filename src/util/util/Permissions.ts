@@ -113,6 +113,8 @@ export class Permissions extends BitField {
 
     overwriteChannel(overwrites: ChannelPermissionOverwrite[]) {
         if (!overwrites) return this;
+        // Administrators (and guild owners, whose permissions carry no cache) bypass channel overwrites.
+        if (this.has("ADMINISTRATOR")) return this;
         if (!this.cache) throw new Error("permission cache not available");
         overwrites = overwrites.filter((x) => {
             if (x.type === ChannelPermissionOverwriteType.role && this.cache.roles?.some((r) => r.id === x.id)) return true;
