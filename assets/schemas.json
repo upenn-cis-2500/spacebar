@@ -4508,12 +4508,12 @@
             "region": {
                 "type": "string"
             },
+            "id": {
+                "type": "string"
+            },
             "insert": {
                 "type": "object",
                 "additionalProperties": false
-            },
-            "id": {
-                "type": "string"
             },
             "channels": {
                 "type": "array",
