@@ -18,7 +18,10 @@ public class SpacebarClientProviderService(ILogger<SpacebarClientProviderService
     }
     
     public async Task<AuthenticatedSpacebarClient> GetAuthenticatedClientAsync(string serverName, string accessToken) {
-        return await AuthenticatedClientCache.GetOrAdd(serverName, async () => {
+        // Cache per user, not just per server: keyed on serverName alone, every token after
+        // the first got the first user's client, so "fresh" test users all shared one
+        // gateway connection, and one test's Disconnect() aborted another test's socket.
+        return await AuthenticatedClientCache.GetOrAdd($"{serverName}\n{accessToken}", async () => {
             logger.LogInformation("Creating a new authenticated client for {serverName}!", serverName);
             var clientLogger = serviceProvider.GetRequiredService<ILogger<AuthenticatedSpacebarClient>>();
             var wellKnown = await clientWellKnownResolver.ResolveClientWellKnown(serverName);
