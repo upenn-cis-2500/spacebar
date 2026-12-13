@@ -7,6 +7,7 @@
 	Set SKIP_CLIENT=1 to skip it.
 */
 const { execSync } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -34,8 +35,18 @@ function main() {
         return;
     }
 
-    if (mode === "install") {
-        run(fs.existsSync(path.join(clientDir, "package-lock.json")) ? "npm ci" : "npm install", clientDir);
+    // Reinstall when asked, or when the client's dependencies changed since the
+    // last install (e.g. after a submodule bump), so `npm run build:client`
+    // never builds against stale node_modules.
+    const lock = path.join(clientDir, "package-lock.json");
+    const manifest = fs.existsSync(lock) ? lock : path.join(clientDir, "package.json");
+    const hash = crypto.createHash("sha256").update(fs.readFileSync(manifest)).digest("hex");
+    const stamp = path.join(clientDir, "node_modules", ".spacebar-deps-hash");
+    const stale = !fs.existsSync(stamp) || fs.readFileSync(stamp, "utf8").trim() !== hash;
+    if (mode === "install" || stale) {
+        if (mode !== "install") console.log("[client] Client dependencies changed since the last install; reinstalling.");
+        run(fs.existsSync(lock) ? "npm ci" : "npm install", clientDir);
+        fs.writeFileSync(stamp, hash + "\n");
     }
     run("npm run build", clientDir);
     console.log("[client] Web client built. `npm start` serves it at http://localhost:3001/app");

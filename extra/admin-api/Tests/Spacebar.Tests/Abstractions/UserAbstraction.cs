@@ -24,8 +24,19 @@ public class UserAbstraction(Config _config, SpacebarClientProviderService _clie
         return client;
     }
 
+    // Test classes run in parallel, so the shared user must be created exactly once:
+    // a plain `??=` let each class register its own "shared" user, and a class's guild
+    // could then belong to a different user than the one the static field returned.
     private static AuthenticatedSpacebarClient? _authenticatedSpacebarClient;
+    private static readonly SemaphoreSlim SharedUserLock = new(1, 1);
     public async Task<AuthenticatedSpacebarClient> GetSharedUser() {
-        return _authenticatedSpacebarClient ??= await GetFreshUser(true);
+        if (_authenticatedSpacebarClient is not null) return _authenticatedSpacebarClient;
+        await SharedUserLock.WaitAsync();
+        try {
+            return _authenticatedSpacebarClient ??= await GetFreshUser(true);
+        }
+        finally {
+            SharedUserLock.Release();
+        }
     }
 }
