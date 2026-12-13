@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
 
 namespace Spacebar.Tests.Extensions;
@@ -9,7 +10,8 @@ public static class AssertHttpExtensions {
     public static async Task<string> GetFormattedErrorDetails(HttpResponseMessage res) {
         return res.Content.Headers.ContentType?.MediaType == "application/json"
             ? (await res.Content.ReadFromJsonAsync<JsonObject>())!.ToJsonString(new() {
-                WriteIndented = true
+                WriteIndented = true,
+                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping // i hate unicode escaping for basic characters like quotes
             })
             : await res.Content.ReadAsStringAsync();
     }
@@ -25,6 +27,20 @@ public static class AssertHttpExtensions {
             var res = await Hc.PostAsJsonAsync(url, obj);
             if (!res.IsSuccessStatusCode)
                 Assert.True(res.IsSuccessStatusCode, $"Could not POST JSON to {url}: {(int)res.StatusCode} {res.StatusCode}\n{await GetFormattedErrorDetails(res)}");
+            return res;
+        }
+
+        public static async Task<HttpResponseMessage> SuccessfullyHttpPatchAsJsonAsync<TValue>(string url, TValue obj) {
+            var res = await Hc.PatchAsJsonAsync(url, obj);
+            if (!res.IsSuccessStatusCode)
+                Assert.True(res.IsSuccessStatusCode, $"Could not POST JSON to {url}: {(int)res.StatusCode} {res.StatusCode}\n{await GetFormattedErrorDetails(res)}");
+            return res;
+        }
+
+        public static async Task<HttpResponseMessage> SuccessfullyHttpDeleteAsync(string url) {
+            var res = await Hc.DeleteAsync(url);
+            if (!res.IsSuccessStatusCode)
+                Assert.True(res.IsSuccessStatusCode, $"Could not DELETE {url}: {(int)res.StatusCode} {res.StatusCode}\n{await GetFormattedErrorDetails(res)}");
             return res;
         }
 

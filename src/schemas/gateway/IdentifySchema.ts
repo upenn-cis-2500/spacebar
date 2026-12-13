@@ -85,10 +85,10 @@ export const IdentifySchema = {
 
 export interface IdentifySchema {
     token: string;
+    qos_token?: string;
     properties: {
-        // bruh discord really uses $ in the property key, so we need to double prefix it, because instanceOf treats $ (prefix) as a optional key
         os?: string;
-        os_atch?: string;
+        os_arch?: string;
         browser?: string;
         device?: string;
         $os?: string;
@@ -97,17 +97,44 @@ export interface IdentifySchema {
         browser_user_agent?: string;
         browser_version?: string;
         os_version?: string;
+        os_version_is_release?: boolean;
+        os_build_revision?: number;
         referrer?: string;
+        referer?: string;
+        $referrer?: string;
+        $referer?: string;
         referring_domain?: string;
+        $referring_domain?: string;
         referrer_current?: string;
+        $referrer_current?: string;
         referring_domain_current?: string;
-        release_channel?: "stable" | "dev" | "ptb" | "canary";
+        $referring_domain_current?: string;
+        release_channel?: "stable" | "dev" | "ptb" | "canary" | string;
         client_build_number?: number;
         client_event_source?: string;
         client_version?: string;
         system_locale?: string;
+        qos_token?: string;
+        has_client_mods?: boolean;
+        client_launch_id?: string;
+        launch_signature?: string;
+        client_heartbeat_session_id?: string | null;
+        client_app_state?: string;
+        is_fast_connect?: boolean;
+        gateway_connect_reasons?: string;
+        window_manager?: string;
+        distro?: string;
+        runtime_environment?: string;
+        display_server?: string;
+        device_model_name?: string;
+        app_arch?: string;
+        installation_id?: string;
+        os_sdk_version?: string;
+        native_build_number?: string;
+        device_vendor_id?: string;
+        design_id?: string;
     };
-    intents?: bigint; // discord uses a Integer for bitfields we use bigints tho. | instanceOf will automatically convert the Number to a BigInt
+    intents?: number;
     presence?: ActivitySchema;
     compress?: boolean;
     large_threshold?: number;
@@ -116,7 +143,7 @@ export interface IdentifySchema {
      * @minItems 2
      * @maxItems 2
      */
-    shard?: bigint[]; // puyo: changed from [bigint, bigint] because it breaks openapi
+    shard?: number[]; // puyo: changed from [bigint, bigint] because it breaks openapi
     guild_subscriptions?: boolean;
     capabilities?: number;
     client_state?: {

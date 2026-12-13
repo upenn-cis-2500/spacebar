@@ -17,16 +17,43 @@
 */
 
 import { Snowflake } from "../Identifiers";
-import { InteractionType, AllowedMentions, MessageReference, ApplicationCommandType, BaseMessageComponents, Embed, PollAnswer, PollMedia, PublicUser } from "@spacebar/schemas";
+import {
+    InteractionType,
+    AllowedMentions,
+    MessageReference,
+    ApplicationCommandType,
+    BaseMessageComponents,
+    Embed,
+    PollAnswer,
+    PollMedia,
+    PublicUser,
+    float,
+    base64str,
+} from "@spacebar/schemas";
 
-export type MessageCreateAttachment = {
-    id: string;
+export type BaseMessageCreateAttachment = {
     filename: string;
+    title?: string; // clips only?
+    description?: string; // alt text
+
+    duration_secs?: float; //flat
+    waveform?: base64str; //base64 byte array
+
+    is_clip?: boolean;
+    is_thumbnail?: boolean;
+    is_remix?: boolean;
+    is_spoiler?: boolean;
+
+    clip_created_at?: Date;
+    clip_participant_ids?: Snowflake[];
 };
 
-export type MessageCreateCloudAttachment = {
+export type MessageCreateAttachment = BaseMessageCreateAttachment & {
+    id: string;
+};
+
+export type MessageCreateCloudAttachment = BaseMessageCreateAttachment & {
     id?: string;
-    filename: string;
     uploaded_filename: string;
     original_content_type?: string;
 };
@@ -48,14 +75,13 @@ export interface MessageCreateSchema {
     file?: { filename: string };
     // TODO: we should create an interface for attachments
     attachments?: (MessageCreateAttachment | MessageCreateCloudAttachment)[];
-    sticker_ids?: string[] | null; // null check: fixes Discord-Go
-    components?: BaseMessageComponents[] | null; // null check: fixes Discord-Go
-    // TODO: Fix TypeScript errors in src\api\util\handlers\Message.ts once this is enabled
-    poll?: PollCreationSchema;
+    sticker_ids?: string[] | null;
+    components?: BaseMessageComponents[] | null;
+    poll?: PollCreationSchema | null;
     enforce_nonce?: boolean; // For Discord compatibility, it's the default behavior here
-    applied_tags?: string[]; // Not implemented yet, for webhooks in forums
-    thread_name?: string; // Not implemented yet, for webhooks
-    avatar_url?: string; // Not implemented yet, for webhooks
+    applied_tags?: string[]; // TODO: Not implemented yet, for webhooks in forums
+    thread_name?: string; // TODO: Not implemented yet, for webhooks
+    avatar_url?: string; // TODO: Not implemented yet, for webhooks
     interaction?: MessageInteractionSchema;
     interaction_metadata?: MessageInteractionSchema;
 }

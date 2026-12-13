@@ -18,17 +18,18 @@
 
 import { HTTPError } from "lambert-server/HTTPError";
 import { BeforeInsert, BeforeUpdate, Column, Entity, Index, JoinColumn, JoinTable, ManyToMany, ManyToOne, Not, PrimaryGeneratedColumn, RelationId } from "typeorm";
-import { Ban, Channel, PublicGuildRelations } from "./index";
-import { ReadyGuildDTO } from "../../util/dtos";
-import { GuildCreateEvent, GuildDeleteEvent, GuildMemberAddEvent, GuildMemberRemoveEvent, GuildMemberUpdateEvent, MessageCreateEvent } from "../../util/interfaces";
+import { Stopwatch } from "@spacebar/extensions";
 import { Config, emitEvent, DiscordApiErrors } from "@spacebar/util/util";
+import { AvatarDecorationData, Collectibles, DisplayNameStyle, PublicMember, PublicMemberProjection, UserGuildSettings } from "@spacebar/schemas";
+import { ReadyGuildDTO } from "../../util/dtos/ReadyGuildDTO";
+import { GuildCreateEvent, GuildDeleteEvent, GuildMemberAddEvent, GuildMemberRemoveEvent, GuildMemberUpdateEvent, MessageCreateEvent } from "../../util/interfaces/Event";
 import { BaseClassWithoutId } from "./BaseClass";
-import { Guild } from "./Guild";
+import { Ban } from "./Ban";
+import { Channel } from "./Channel";
+import { Guild, PublicGuildRelations } from "./Guild";
 import { Message } from "./Message";
 import { Role } from "./Role";
 import { User } from "./User";
-import { AvatarDecorationData, Collectibles, DisplayNameStyle, PublicMember, PublicMemberProjection, UserGuildSettings } from "@spacebar/schemas";
-import { Stopwatch } from "@spacebar/extensions";
 
 export const MemberPrivateProjection: (keyof Member)[] = [
     "id",
@@ -65,7 +66,7 @@ export class Member extends BaseClassWithoutId {
     @RelationId((member: Member) => member.user)
     id: string;
 
-    @JoinColumn({ name: "id" })
+    @JoinColumn({ name: "id", foreignKeyConstraintName: "FK_member_user_id" })
     @ManyToOne(() => User, {
         onDelete: "CASCADE",
     })
@@ -75,7 +76,7 @@ export class Member extends BaseClassWithoutId {
     @RelationId((member: Member) => member.guild)
     guild_id: string;
 
-    @JoinColumn({ name: "guild_id" })
+    @JoinColumn({ name: "guild_id", foreignKeyConstraintName: "FK_member_guild_id" })
     @ManyToOne(() => Guild, {
         onDelete: "CASCADE",
     })
@@ -86,10 +87,15 @@ export class Member extends BaseClassWithoutId {
 
     @JoinTable({
         name: "member_roles",
-        joinColumn: { name: "index", referencedColumnName: "index" },
+        joinColumn: {
+            name: "index",
+            referencedColumnName: "index",
+            foreignKeyConstraintName: "FK_member_role_member_index",
+        },
         inverseJoinColumn: {
             name: "role_id",
             referencedColumnName: "id",
+            foreignKeyConstraintName: "FK_member_role_role_id",
         },
     })
     @ManyToMany(() => Role, { cascade: true })
@@ -113,7 +119,7 @@ export class Member extends BaseClassWithoutId {
     @Column({ type: "jsonb", select: false })
     settings: UserGuildSettings;
 
-    @Column({ nullable: true })
+    @Column({ type: "int8", nullable: true })
     last_message_id?: string;
 
     /**

@@ -18,10 +18,10 @@
 
 import { Request, Response, Router } from "express";
 import { HTTPError } from "lambert-server/HTTPError";
-import { route } from "@spacebar/api/util/handlers/route";
+import { route } from "@spacebar/api/middlewares";
 import { Channel, Guild, Invite, PublicInviteRelation, User } from "@spacebar/database";
 import { InviteCreateEvent, emitEvent } from "@spacebar/util";
-import { InviteCreateSchema, isTextChannel } from "@spacebar/schemas";
+import { InviteCreateSchema, isTextChannel, PublicUserProjection, InviteListResponse, PublicInvite } from "@spacebar/schemas";
 import { Random } from "@spacebar/extensions";
 
 const router: Router = Router({ mergeParams: true });
@@ -34,7 +34,7 @@ router.post(
         right: "CREATE_INVITES",
         responses: {
             201: {
-                body: "Invite",
+                body: "PublicInvite",
             },
             404: {},
             400: {
@@ -57,6 +57,8 @@ router.post(
         }
         const { guild_id } = channel;
 
+        const guild = await Guild.findOneOrFail({ where: { id: guild_id } });
+
         const expires_at = body.max_age == 0 || body.max_age == undefined ? undefined : new Date(body.max_age * 1000 + Date.now());
 
         const invite = await Invite.create({
@@ -68,23 +70,24 @@ router.post(
             expires_at,
             created_at: new Date(),
             guild_id,
+            guild,
             channel_id: channel_id,
+            channel: channel,
             inviter_id: user_id,
+            inviter: await User.findOneOrFail({
+                where: { id: req.user_id },
+                select: Object.fromEntries(PublicUserProjection.map((i) => [i, true])), // TODO: clean up
+            }),
             flags: body.flags ?? 0,
         }).save();
 
-        const data = invite.toJSON();
-        data.inviter = await User.getPublicUser(req.user_id);
-        data.guild = await Guild.findOne({ where: { id: guild_id } });
-        data.channel = channel;
-
         await emitEvent({
             event: "INVITE_CREATE",
-            data,
+            data: invite.toGatewayInviteCreateData(),
             guild_id,
         } satisfies InviteCreateEvent);
 
-        res.status(201).send(data);
+        res.status(201).send(invite.toPublicJSON());
     },
 );
 
@@ -94,7 +97,7 @@ router.get(
         permission: "MANAGE_CHANNELS",
         responses: {
             200: {
-                body: "APIInviteArray",
+                body: "InviteListResponse",
             },
             404: {},
         },
@@ -110,12 +113,14 @@ router.get(
         }
         const { guild_id } = channel;
 
-        const invites = await Invite.find({
-            where: { guild_id, channel_id },
-            relations: Object.fromEntries(PublicInviteRelation.map((i) => [i, true])), //TODO: cleanup
-        });
+        const invites = (
+            await Invite.find({
+                where: { guild_id, channel_id },
+                relations: Object.fromEntries(PublicInviteRelation.map((i) => [i, true])), //TODO: cleanup
+            })
+        ).map((x) => x.toPublicJSON());
 
-        res.status(200).send(invites);
+        res.status(200).send(invites satisfies InviteListResponse);
     },
 );
 

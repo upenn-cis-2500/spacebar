@@ -19,9 +19,8 @@
 import { Request, Response, Router } from "express";
 import { HTTPError } from "lambert-server/HTTPError";
 import { MoreThan } from "typeorm";
-import { route } from "@spacebar/api/util/handlers/route";
+import { route } from "@spacebar/api/middlewares";
 import { Member } from "@spacebar/database";
-import { PublicMemberProjection } from "@spacebar/schemas";
 
 const router = Router({ mergeParams: true });
 
@@ -42,7 +41,7 @@ router.get(
         },
         responses: {
             200: {
-                body: "APIMemberArray",
+                body: "PublicMemberListResponse",
             },
             403: {
                 body: "APIErrorResponse",
@@ -53,19 +52,22 @@ router.get(
         const { guild_id } = req.params as { [key: string]: string };
         const limit = Number(req.query.limit) || 1;
         if (limit > 1000 || limit < 1) throw new HTTPError("Limit must be between 1 and 1000");
-        const after = `${req.query.after}`;
+        // `after` is optional (Discord defaults it to 0). Interpolating a missing value gave
+        // the string "undefined", which Postgres rejected with a 500.
+        const after = typeof req.query.after === "string" && /^\d+$/.test(req.query.after) ? req.query.after : undefined;
+        if (req.query.after !== undefined && after === undefined) throw new HTTPError("after must be a snowflake", 400);
         const query = after ? { id: MoreThan(after) } : {};
 
         await Member.IsInGuildOrFail(req.user_id, guild_id);
 
         const members = await Member.find({
             where: { guild_id, ...query },
-            select: Object.fromEntries(PublicMemberProjection.map((i) => [i, true])), // TODO: cleanup
+            relations: { user: true, roles: true }, // Discord's guild member object includes `user`
             take: limit,
             order: { id: "ASC" },
         });
 
-        return res.json(members);
+        return res.json(members.map((m) => m.toPublicMember()));
     },
 );
 

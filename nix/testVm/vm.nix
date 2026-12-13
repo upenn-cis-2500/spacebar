@@ -28,6 +28,11 @@
       guest.port = 80;
     }
     {
+      from = "host";
+      host.port = 8443;
+      guest.port = 443;
+    }
+    {
       from="host";
       host.port = 6000;
       guest.port = 6000;
@@ -40,7 +45,6 @@
 
   boot = {
     initrd = {
-      systemd.enable = true;
       systemd.emergencyAccess = true;
     };
     kernelParams = [

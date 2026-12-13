@@ -17,6 +17,7 @@
 */
 
 import { Column, Entity, JoinColumn, ManyToOne } from "typeorm";
+import { Tag as Tag_ } from "@spacebar/schemas";
 import { BaseClass } from "./BaseClass";
 import { Channel } from "./Channel";
 
@@ -24,10 +25,10 @@ import { Channel } from "./Channel";
     name: "tags",
 })
 export class Tag extends BaseClass {
-    @Column()
+    @Column({ type: "int8" })
     channel_id: string;
 
-    @JoinColumn({ name: "channel_id" })
+    @JoinColumn({ name: "channel_id", foreignKeyConstraintName: "FK_tag_channel_id" })
     @ManyToOne(() => Channel, (channel) => channel.available_tags, {
         onDelete: "CASCADE",
     })
@@ -39,19 +40,19 @@ export class Tag extends BaseClass {
     @Column()
     moderated: boolean = false;
 
-    @Column({ nullable: true })
+    @Column({ nullable: true, type: "int8" })
     emoji_id?: string;
 
     @Column({ nullable: true })
     emoji_name?: string;
 
-    toJSON() {
+    toJSON(): Tag_ {
         return {
             name: this.name,
             id: this.id,
             moderated: this.moderated,
-            emoji_id: this.emoji_id,
-            emoji_name: this.emoji_name,
+            emoji_id: this.emoji_id ?? null,
+            emoji_name: this.emoji_name ?? null,
         };
     }
 }

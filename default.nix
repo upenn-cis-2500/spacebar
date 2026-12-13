@@ -2,7 +2,7 @@
 {
   pkgs,
   lib,
-  nodejs,
+  nodejs_26,
   ...
 }:
 
@@ -34,7 +34,7 @@ let
   srcHash = builtins.substring 11 32 (toString filteredSrc);
   unwrapped = pkgs.stdenv.mkDerivation {
     pname = "spacebar-server-ts-unwrapped";
-    nodejs = pkgs.nodejs_24;
+    nodejs = pkgs.nodejs_26;
     version = "1.0.0-" + srcHash;
 
     meta = with lib; {
@@ -50,7 +50,7 @@ let
     dontStrip = true;
 
     nativeBuildInputs = with pkgs; [
-      nodejs
+      nodejs_26
       (pkgs.python3.withPackages (ps: with ps; [ setuptools ]))
     ];
 
@@ -61,7 +61,7 @@ let
     '';
 
     buildPhase = ''
-      npm run build:tsgo
+      npm run build
     '';
 
     installPhase = ''
@@ -72,7 +72,7 @@ let
       npm prune --omit dev --no-save --offline
       rm -v dist/src.tsbuildinfo
       rm -rv scripts
-      time ${./nix/trimNodeModules.sh}
+      # time ${./nix/trimNodeModules.sh}
 
       # Copy outputs
       echo "Installing package into $out"
@@ -82,9 +82,14 @@ let
       # set +x
       runHook postInstall
     '';
+
+    doCheck = true;
+    checkPhase = ''
+      node -r dotenv/config -r module-alias/register --enable-source-maps --test --experimental-test-coverage dist/**/*.test.js
+    '';
   };
 in
-pkgs.stdenv.mkDerivation {
+pkgs.stdenv.mkDerivation rec {
   pname = "spacebar-server-ts";
   nodejs = unwrapped.nodejs;
   version = "1.0.0-" + rVersion;
@@ -115,11 +120,10 @@ pkgs.stdenv.mkDerivation {
     echo "Creating wrappers for start scripts"
     for i in $out/dist/**/start.js
     do
-      makeWrapper ${pkgs.nodejs_24}/bin/node $out/bin/start-`dirname ''${i#$out/dist/}` --prefix NODE_PATH : $out/node_modules --add-flags --enable-source-maps --add-flags $i
+      makeWrapper ${nodejs}/bin/node $out/bin/start-`dirname ''${i#$out/dist/}` --prefix NODE_PATH : $out/node_modules --add-flags --enable-source-maps --add-flags $i
     done
-    makeWrapper ${pkgs.nodejs_24}/bin/node $out/bin/apply-migrations --prefix NODE_PATH : $out/node_modules --add-flags --enable-source-maps --add-flags $out/dist/apply-migrations.js
+    makeWrapper ${nodejs}/bin/node $out/bin/apply-migrations --prefix NODE_PATH : $out/node_modules --add-flags --enable-source-maps --add-flags $out/dist/apply-migrations.js
   '';
-
   passthru.tests = pkgs.runCommand "spacebar-server-ts-all-tests" rec {
     bundleStarts = pkgs.testers.runNixOSTest (import ./nix/tests/test-bundle-starts.nix { inherit self; });
     bundleStartsRabbitMqSingle = pkgs.testers.runNixOSTest (

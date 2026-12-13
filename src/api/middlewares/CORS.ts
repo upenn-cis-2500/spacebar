@@ -18,8 +18,6 @@
 
 import { NextFunction, Request, Response } from "express";
 
-// TODO: config settings
-
 export function CORS(req: Request, res: Response, next: NextFunction) {
     res.set("Access-Control-Allow-Credentials", "true");
     res.set("Access-Control-Allow-Headers", req.header("Access-Control-Request-Headers") || "*");
@@ -32,9 +30,7 @@ export function CORS(req: Request, res: Response, next: NextFunction) {
         "default-src *  data: blob: filesystem: about: ws: wss: 'unsafe-inline' 'unsafe-eval'; script-src * data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src * data: blob: 'unsafe-inline'; img-src * data: blob: 'unsafe-inline'; frame-src * data: blob: ; style-src * data: blob: 'unsafe-inline'; font-src * data: blob: 'unsafe-inline';",
     );
 
-    if (req.method === "OPTIONS") {
-        res.status(204).end();
-        return;
-    }
+    if (req.method === "OPTIONS") return res.sendStatus(204);
+
     next();
 }

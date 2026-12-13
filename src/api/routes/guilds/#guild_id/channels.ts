@@ -17,9 +17,9 @@
 */
 
 import { Request, Response, Router } from "express";
-import { route } from "@spacebar/api/util/handlers/route";
-import { Channel, Guild } from "@spacebar/database";
-import { ChannelUpdateEvent, emitEvent } from "@spacebar/util";
+import { route } from "@spacebar/api/middlewares";
+import { Channel, Guild, Member } from "@spacebar/database";
+import { applyChannelVisibility, ChannelUpdateEvent, emitEvent, getPermission } from "@spacebar/util";
 import { ChannelCreateSchema, ChannelReorderSchema } from "@spacebar/schemas";
 import { HTTPError } from "lambert-server/HTTPError";
 import { In } from "typeorm";
@@ -37,7 +37,11 @@ router.get(
     }),
     async (req: Request, res: Response) => {
         const { guild_id } = req.params as { [key: string]: string };
-        const channels = await Channel.find({ where: { guild_id } });
+        // Only members may list a guild's channels, and only the channels they can view.
+        await Member.IsInGuildOrFail(req.user_id, guild_id);
+        const permission = await getPermission(req.user_id, guild_id);
+        const allChannels = await Channel.find({ where: { guild_id } });
+        const channels = applyChannelVisibility(allChannels, (channel) => permission.overwriteChannel(channel.permission_overwrites ?? []).has("VIEW_CHANNEL"), false);
 
         for await (const channel of channels) {
             channel.position = await Channel.calculatePosition(channel.id, guild_id, channel.guild);

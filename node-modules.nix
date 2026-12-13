@@ -21,7 +21,7 @@ let
 in
 pkgs.buildNpmPackage {
   pname = "spacebar-server-ts-node_modules";
-  nodejs = pkgs.nodejs_24;
+  nodejs = pkgs.nodejs_26;
   version = builtins.hashFile "sha256" ./package.json;
 
   meta = with lib; {
@@ -43,7 +43,10 @@ pkgs.buildNpmPackage {
   makeCacheWritable = true;
 
   nativeBuildInputs = with pkgs; [
-    (pkgs.python3.withPackages (ps: with ps; [ setuptools ]))
+    (python3.withPackages (ps: with ps; [ setuptools ]))
+    # for libpq/pg-native:
+    postgresql_19.pg_config
+    which
   ];
 
   installPhase = ''

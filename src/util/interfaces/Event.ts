@@ -17,7 +17,7 @@
 */
 
 import { ConnectedAccount, Invite, Role, Emoji, Channel, User, Sticker, UserSettings, ReadState, ThreadMember } from "@spacebar/database";
-import { Activity, Presence, IReadyGuildDTO, ReadyUserGuildSettingsEntries, ReadyPrivateChannel, GuildOrUnavailable, Snowflake, PrivateStatus } from "@spacebar/util";
+import { Activity, Presence, IReadyGuildDTO, ReadyUserGuildSettingsEntries, ReadyPrivateChannel, GuildOrUnavailable, Snowflake } from "@spacebar/util";
 import { JsonValue } from "@protobuf-ts/runtime";
 import {
     ApplicationCommand,
@@ -25,14 +25,19 @@ import {
     Interaction,
     InteractionFailureReason,
     PartialEmoji,
+    PartialRelationshipSchema,
+    PrivateStatus,
     PublicChannel,
     PublicMember,
     PublicMessage,
+    PublicThreadMember,
     PublicUser,
     PublicVoiceState,
+    RelationshipSchema,
     RelationshipType,
     UserPrivate,
 } from "@spacebar/schemas";
+import { InviteCreateEventData } from "@spacebar/schemas/api/guilds/Invite";
 
 export interface Event {
     guild_id?: string;
@@ -52,13 +57,6 @@ export interface Event {
 
 export interface InvalidatedEvent extends Event {
     event: "INVALIDATED";
-}
-
-export interface PublicRelationship {
-    id: string;
-    user: PublicUser;
-    type: RelationshipType;
-    nickname?: string;
 }
 
 // ! END Custom Events that shouldn't get sent to the client but processed by the server
@@ -96,7 +94,7 @@ export interface ReadyEventData {
     user_settings?: UserSettings;
     user_settings_proto?: string;
     user_settings_proto_json?: JsonValue;
-    relationships?: PublicRelationship[]; // TODO
+    relationships?: RelationshipSchema[]; // TODO
     read_state: {
         entries: ReadState[]; // TODO
         partial: boolean;
@@ -324,10 +322,7 @@ export interface GuildRoleDeleteEvent extends Event {
 
 export interface InviteCreateEvent extends Event {
     event: "INVITE_CREATE";
-    data: Omit<Invite, "guild" | "channel"> & {
-        channel_id: string;
-        guild_id?: string;
-    };
+    data: InviteCreateEventData;
 }
 
 export interface InviteDeleteEvent extends Event {
@@ -366,6 +361,29 @@ export interface MessageDeleteBulkEvent extends Event {
         guild_id?: string;
     };
 }
+
+export interface MessagePollVoteAddEvent extends Event {
+    event: "MESSAGE_POLL_VOTE_ADD";
+    data: {
+        answer_id: number;
+        channel_id: string;
+        guild_id?: string;
+        message_id: string;
+        user_id: string;
+    };
+}
+
+export interface MessagePollVoteRemoveEvent extends Event {
+    event: "MESSAGE_POLL_VOTE_REMOVE";
+    data: {
+        answer_id: number;
+        channel_id: string;
+        guild_id?: string;
+        message_id: string;
+        user_id: string;
+    };
+}
+
 export const enum ReactionType {
     normal = 0,
     burst = 1,
@@ -558,22 +576,18 @@ export interface MessageAckEvent extends Event {
 
 export interface RelationshipAddEvent extends Event {
     event: "RELATIONSHIP_ADD";
-    data: PublicRelationship & {
+    data: RelationshipSchema & {
         should_notify?: boolean;
-        user: PublicUser;
     };
 }
 export interface RelationshipUpdateEvent extends Event {
     event: "RELATIONSHIP_UPDATE";
-    data: PublicRelationship & {
-        should_notify?: boolean;
-        user: PublicUser;
-    };
+    data: PartialRelationshipSchema;
 }
 
 export interface RelationshipRemoveEvent extends Event {
     event: "RELATIONSHIP_REMOVE";
-    data: Omit<PublicRelationship, "nickname">;
+    data: PartialRelationshipSchema;
 }
 
 export interface GatewaySessionClientInfo {
@@ -650,7 +664,7 @@ export interface ThreadMembersUpdateEvent extends Event {
         id: string;
         guild_id: string;
         member_count: number;
-        added_members?: (ThreadMember & { user_id: string })[];
+        added_members?: PublicThreadMember[];
         removed_member_ids?: string[];
     };
 }
@@ -685,6 +699,8 @@ export type EventData =
     | MessageUpdateEvent
     | MessageDeleteEvent
     | MessageDeleteBulkEvent
+    | MessagePollVoteAddEvent
+    | MessagePollVoteRemoveEvent
     | MessageReactionAddEvent
     | MessageReactionRemoveEvent
     | MessageReactionRemoveAllEvent
@@ -746,6 +762,8 @@ export enum EVENTEnum {
     MessageUpdate = "MESSAGE_UPDATE",
     MessageDelete = "MESSAGE_DELETE",
     MessageDeleteBulk = "MESSAGE_DELETE_BULK",
+    MessagePollVoteAdd = "MESSAGE_POLL_VOTE_ADD",
+    MessageePollVoteRemove = "MESSAGE_POLL_VOTE_REMOVE",
     MessageReactionAdd = "MESSAGE_REACTION_ADD",
     MessageReactionRemove = "MESSAGE_REACTION_REMOVE",
     MessageReactionRemoveAll = "MESSAGE_REACTION_REMOVE_ALL",
@@ -804,6 +822,8 @@ export type EVENT =
     | "MESSAGE_UPDATE"
     | "MESSAGE_DELETE"
     | "MESSAGE_DELETE_BULK"
+    | "MESSAGE_POLL_VOTE_ADD"
+    | "MESSAGE_POLL_VOTE_REMOVE"
     | "MESSAGE_REACTION_ADD"
     // TODO: add a new event: bulk add reaction:
     // | "MESSAGE_REACTION_BULK_ADD"

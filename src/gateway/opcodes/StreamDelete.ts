@@ -20,11 +20,25 @@ import { Member, Stream, VoiceState } from "@spacebar/database";
 import { parseStreamKey, Payload, WebSocket } from "@spacebar/gateway";
 import { emitEvent, StreamDeleteEvent, VoiceStateUpdateEvent } from "@spacebar/util";
 import { check } from "./instanceOf";
-import { StreamDeleteSchema } from "@spacebar/schemas";
+import { getInvalidSchemaValues, IdentifySchema, StreamDeleteSchema, validateSchema } from "@spacebar/schemas";
 
 export async function onStreamDelete(this: WebSocket, data: Payload) {
     const startTime = Date.now();
-    check.call(this, StreamDeleteSchema, data.d);
+
+    // Check payload matches schema
+    try {
+        data.d = validateSchema<StreamDeleteSchema>("StreamDeleteSchema", data.d);
+    } catch (e) {
+        console.error("AJV validation of StreamDelete schema failed:", e);
+        console.error("Provided values:");
+        if (Array.isArray(e))
+            for (const invalidSchemaValue of getInvalidSchemaValues(data.d, e)) {
+                console.error(`${invalidSchemaValue.instancePath}:`, invalidSchemaValue.value);
+            }
+
+        check.call(this, StreamDeleteSchema, data.d);
+    }
+
     const body = data.d as StreamDeleteSchema;
 
     let parsedKey: {
@@ -37,7 +51,7 @@ export async function onStreamDelete(this: WebSocket, data: Payload) {
     try {
         parsedKey = parseStreamKey(body.stream_key);
     } catch (e) {
-        return this.close(4000, "Invalid stream key");
+        return this.rawSocket.close(4000, "Invalid stream key");
     }
 
     // noinspection JSUnusedLocalSymbols - TODO: what is type here?
@@ -75,7 +89,7 @@ export async function onStreamDelete(this: WebSocket, data: Payload) {
         voiceState.member = await Member.findOneOrFail({
             where: {
                 id: voiceState.user_id,
-                guild_id: voiceState.guild_id,
+                guild_id: voiceState.guild_id!, // TODO: DM calls?
             },
         });
 

@@ -17,7 +17,7 @@
 */
 
 import { Request, Response, Router } from "express";
-import { route } from "@spacebar/api/util/handlers/route";
+import { route } from "@spacebar/api/middlewares";
 import { Application } from "@spacebar/database";
 import { DiscordApiErrors } from "@spacebar/util";
 import { PublicUserProjection } from "@spacebar/schemas";
@@ -35,7 +35,7 @@ router.get(
     }),
     async (req: Request, res: Response) => {
         const app = await Application.findOneOrFail({
-            where: { id: req.params.id as string }, // ...huh? there's no ID in the path...
+            where: { id: req.user_id as string },
             relations: { bot: true, owner: true },
             select: {
                 owner: Object.fromEntries(PublicUserProjection.map((x) => [x, true])),

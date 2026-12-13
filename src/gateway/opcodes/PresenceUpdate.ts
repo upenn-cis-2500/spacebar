@@ -18,13 +18,27 @@
 
 import { Session, User } from "@spacebar/database";
 import { WebSocket, Payload } from "@spacebar/gateway";
-import { emitEvent, InternalStatusOrder, PresenceUpdateEvent, PrivateStatus } from "@spacebar/util";
-import { ActivitySchema } from "@spacebar/schemas";
+import { emitEvent, PresenceUpdateEvent } from "@spacebar/util";
+import { ActivitySchema, getInvalidSchemaValues, IdentifySchema, InternalStatusOrder, PrivateStatus, validateSchema } from "@spacebar/schemas";
 import { check } from "./instanceOf";
 
 export async function onPresenceUpdate(this: WebSocket, { d }: Payload) {
     const startTime = Date.now();
-    check.call(this, ActivitySchema, d);
+
+    // Check payload matches schema
+    try {
+        d = validateSchema<ActivitySchema>("ActivitySchema", d);
+    } catch (e) {
+        console.error("AJV validation of Activity schema failed:", e);
+        console.error("Provided values:");
+        if (Array.isArray(e))
+            for (const invalidSchemaValue of getInvalidSchemaValues(d, e)) {
+                console.error(`${invalidSchemaValue.instancePath}:`, invalidSchemaValue.value);
+            }
+
+        check.call(this, ActivitySchema, d);
+    }
+
     const presence = d as ActivitySchema;
 
     if (d.status === "unknown") {
@@ -35,7 +49,7 @@ export async function onPresenceUpdate(this: WebSocket, { d }: Payload) {
     await Session.update({ session_id: this.session_id }, { status: presence.status as PrivateStatus, activities: presence.activities });
 
     const session = await Session.findOneOrFail({
-        select: { client_status: true },
+        select: { status: true, client_status: true },
         where: { session_id: this.session_id },
     });
 

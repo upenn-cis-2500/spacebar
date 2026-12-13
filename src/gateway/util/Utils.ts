@@ -88,7 +88,8 @@ export async function cleanupOnStartup(): Promise<void> {
 }
 
 async function expireOldPresenceStates() {
-    for await (const session of await Session.createQueryBuilder("session").where("last_seen >= '2000/01/01' AND status != 'offline'").select().stream()) {
+    // TODO: return to stream if we figure out what to do with pg-native
+    for await (const session of await Session.createQueryBuilder("session").where("last_seen >= '2000/01/01' AND status != 'offline'").select().getRawMany()) {
         // session object has all fields prefixed with `session_`... thanks typeorm
         if (TimeSpan.fromDates((session.session_last_seen as Date).getTime(), new Date().getTime()).totalMinutes > 30) {
             console.log(`[Gateway/util/Utils.ts] Expiring presence for session ${session.session_session_id} last seen at ${session.session_last_seen}`);
@@ -97,35 +98,43 @@ async function expireOldPresenceStates() {
     }
 }
 
-export async function handleOffloadedGatewayRequest(socket: WebSocket, url: string, body: unknown) {
-    // TODO: async json object streaming
-    const resp = await fetch(url, {
-        body: JSON.stringify(body),
-        method: "POST",
-        headers: {
-            Authorization: `Bearer ${socket.accessToken}`,
-            // because the session may not have an id in the token!
-            "X-Session-Id": socket.session_id,
-            "Content-Type": "application/json",
-        },
-    });
-
-    if (!resp.ok) {
-        const text = await resp.text();
-        console.error(`[Gateway] Offloaded request to ${url} failed with status ${resp.status}: ${text}`);
-        if (resp.status === 415) console.log(typeof body, body);
-        throw new Error(`Offloaded request failed with status ${resp.status}: ${text}`);
-    }
-
-    const data = ((await resp.json()) as Event[]).toReversed();
-    while (data.length > 0) {
-        const event = data.pop()!;
-        if (process.env.WS_VERBOSE) console.log(`[Gateway] Received offloaded event: ${JSON.stringify(event)}`);
-        await Send(socket, {
-            op: OPCODES.Dispatch,
-            s: socket.sequence++,
-            t: event.event,
-            d: event.data,
+export async function handleOffloadedGatewayRequest(socket: WebSocket, url: string, body: unknown): Promise<boolean> {
+    try {
+        // TODO: async json object streaming
+        const resp = await fetch(url, {
+            body: JSON.stringify(body),
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${socket.accessToken}`,
+                // because the session may not have an id in the token!
+                "X-Session-Id": socket.session_id,
+                "Content-Type": "application/json",
+            },
         });
+
+        if (!resp.ok) {
+            const text = await resp.text();
+            console.error(`[Gateway] Offloaded request to ${url} failed with status ${resp.status}: ${text}`);
+            if (resp.status === 415 || resp.status === 400) console.log(typeof body, body);
+            // throw new Error(`Offloaded request failed with status ${resp.status}: ${text}`);
+            return false;
+        }
+
+        const data = ((await resp.json()) as Event[]).toReversed();
+        while (data.length > 0) {
+            const event = data.pop()!;
+            if (process.env.WS_VERBOSE) console.log(`[Gateway] Received offloaded event: ${JSON.stringify(event)}`);
+            await Send(socket, {
+                op: OPCODES.Dispatch,
+                s: socket.sequence++,
+                t: event.event,
+                d: event.data,
+            });
+        }
+
+        return true;
+    } catch (e) {
+        console.error("Error while handling offloaded gateway request:", e);
+        return false;
     }
 }

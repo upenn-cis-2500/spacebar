@@ -26,12 +26,15 @@ import {
     Config,
     DiscordApiErrors,
     emitEvent,
+    ErrorList,
     EVERYONE_MENTION,
+    FieldError,
     FieldErrors,
     getPermission,
     getRights,
     handleFile,
     HERE_MENTION,
+    makeObjectErrorContent,
     MessageCreateEvent,
     MessageFlags,
     Permissions,
@@ -44,22 +47,21 @@ import {
 } from "@spacebar/util";
 import {
     ActionRowComponent,
+    AttachmentFlags,
     BaseMessageComponents,
     ButtonStyle,
     ChannelType,
-    Embed,
     EmbedType,
     MessageComponentType,
-    MessageCreateAttachment,
     MessageCreateCloudAttachment,
-    MessageCreateSchema,
     MessageReferenceType,
     MessageType,
-    Reaction,
     ReadStateType,
     UnfurledMediaItem,
     v1CompTypes,
 } from "@spacebar/schemas";
+import { addPendingPoll } from "../utility/polls";
+import { MessageOptionAttachment, MessageOptions } from "@spacebar/util/dtos/MessageOptions";
 
 const allow_empty = false;
 // TODO: check webhook, application, system author, stickers
@@ -192,6 +194,7 @@ async function processMedia(media: UnfurledMediaItem, messageId: string, batchId
             });
     }
 }
+
 export function handleComps(components: BaseMessageComponents[], flags: number) {
     const conf = Config.get();
     const mediaGalleryLimit = conf.components.mediaGalleryLimit ?? 10;
@@ -285,6 +288,7 @@ export function handleComps(components: BaseMessageComponents[], flags: number) 
         (await Promise.all(medias.map((m, index) => processMedia(m, messageId, batchId, user, channel, index + "")))).forEach((_) => _?.());
     };
 }
+
 export async function handleMessage(opts: MessageOptions): Promise<Message> {
     const conf = Config.get();
     const handle = opts.components ? handleComps(opts.components, opts.flags || 0) : undefined;
@@ -315,7 +319,7 @@ export async function handleMessage(opts: MessageOptions): Promise<Message> {
     const message = Message.create({
         ...opts,
         message_reference: opts.message_reference ?? undefined,
-        poll: opts.poll,
+        poll: opts.poll ?? undefined,
         sticker_items: stickers,
         guild_id: channel.guild_id,
         channel_id: opts.channel_id,
@@ -397,13 +401,20 @@ export async function handleMessage(opts: MessageOptions): Promise<Message> {
             message.author.username = message.username;
         }
         if (opts.avatar_url) {
-            const avatarData = await fetch(opts.avatar_url);
-            const base64 = await avatarData.arrayBuffer().then((x) => Buffer.from(x).toString("base64"));
+            // Discord never fails a webhook execution because avatar_url can't be loaded,
+            // so an unreachable or invalid avatar just leaves the webhook's default avatar.
+            try {
+                const avatarData = await fetch(opts.avatar_url);
+                if (!avatarData.ok) throw new Error(`HTTP ${avatarData.status}`);
+                const base64 = await avatarData.arrayBuffer().then((x) => Buffer.from(x).toString("base64"));
 
-            const dataUri = "data:" + avatarData.headers.get("content-type") + ";base64," + base64;
+                const dataUri = "data:" + avatarData.headers.get("content-type") + ";base64," + base64;
 
-            message.avatar = await handleFile(`/avatars/${opts.webhook_id}`, dataUri as string);
-            message.author.avatar = message.avatar;
+                message.avatar = await handleFile(`/avatars/${opts.webhook_id}`, dataUri as string);
+                message.author.avatar = message.avatar;
+            } catch (e) {
+                console.warn(`[Webhook ${opts.webhook_id}] Ignoring avatar_url ${opts.avatar_url}: ${e instanceof Error ? e.message : e}`);
+            }
         }
     } else {
         permission ||= await getPermission(opts.author_id, channel.guild_id, channel);
@@ -464,7 +475,8 @@ export async function handleMessage(opts: MessageOptions): Promise<Message> {
             }
             /** Q: should be checked if the referenced message exists? ANSWER: NO
 			 otherwise backfilling won't work **/
-            if (MessageType.THREAD_STARTER_MESSAGE !== message.type && MessageType.THREAD_CREATED !== message.type) message.type = MessageType.REPLY;
+            if (MessageType.THREAD_STARTER_MESSAGE !== message.type && MessageType.THREAD_CREATED !== message.type && MessageType.POLL_RESULT !== message.type)
+                message.type = MessageType.REPLY;
         }
     }
 
@@ -485,6 +497,27 @@ export async function handleMessage(opts: MessageOptions): Promise<Message> {
     }
 
     message.content = opts.content?.trim();
+
+    if (message.poll) {
+        message.poll.results = { answer_counts: [], is_finalized: false };
+
+        if (opts.poll?.duration) {
+            message.poll.expiry = new Date(Date.now() + opts.poll.duration * 3600000);
+            addPendingPoll(message, opts.poll.duration * 3600000);
+        }
+
+        if (opts.poll?.answers) {
+            if (opts.poll.answers.length < 1 || opts.poll.answers.length > 10) {
+                const errors: ErrorList = {};
+                errors["poll"] = makeObjectErrorContent("BASE_TYPE_BAD_LENGTH", "Must be between 1 and 10 in length.");
+                throw new FieldError(50035, "Invalid form body", errors);
+            }
+
+            for (let i = 0; i < opts.poll.answers.length; i++) {
+                message.poll.answers[i].answer_id = i + 1;
+            }
+        }
+    }
 
     await handleMessageMentionsAsync(message);
 
@@ -526,6 +559,9 @@ export async function handleMessage(opts: MessageOptions): Promise<Message> {
             author!.icon_url = authorAttachment.toJSON().url;
             author!.proxy_icon_url = authorAttachment.toJSON().proxy_url;
         }
+
+        // we need to handle false-y values (empty string) here, so cant use ??=
+        embed.type ||= EmbedType.rich;
     }
     message.attachments = message.attachments?.filter((_, index) => !attachmentsToRemove.has(index));
 
@@ -534,15 +570,8 @@ export async function handleMessage(opts: MessageOptions): Promise<Message> {
     return message;
 }
 
-// TODO: cache link result in db
 export async function postHandleMessage(message: Message) {
     message.clean_data();
-
-    message.embeds ??= [];
-    message.embeds.forEach((embed) => {
-        // we need to handle false-y values (empty string) here, so cant use ??=
-        embed.type ||= EmbedType.rich;
-    });
 
     if (message.isWebhook || (await getPermission(message.author_id, message.channel.guild_id, message.channel_id)).has(Permissions.FLAGS.EMBED_LINKS))
         await fillMessageUrlEmbeds(message);
@@ -571,24 +600,6 @@ export async function sendMessage(opts: MessageOptions) {
     return message;
 }
 
-type MessageOptionAttachment = MessageCreateAttachment | MessageCreateCloudAttachment | Attachment;
-interface MessageOptions extends MessageCreateSchema {
-    id?: string;
-    type?: MessageType;
-    pinned?: boolean;
-    author_id?: string;
-    webhook_id?: string;
-    application_id?: string;
-    embeds?: Embed[] | null;
-    reactions?: Reaction[];
-    channel_id?: string;
-    attachments?: (MessageCreateAttachment | MessageCreateCloudAttachment | Attachment)[]; // why are we masking this?
-    edited_timestamp?: Date;
-    timestamp?: Date;
-    username?: string;
-    avatar_url?: string;
-}
-
 // Makes for concise code, inspired by Nix' lib.trace
 function logPassthru<T>(obj: T, ...data: unknown[]) {
     console.log(...data);
@@ -600,8 +611,28 @@ export async function processMessageOptionAttachments(source: MessageOptions, de
     console.log("[Message] Processing attachments for message", source.id, "->", source.attachments);
     const tasks = source.attachments?.map(async (src): Promise<Attachment> => {
         if (src instanceof Attachment) return logPassthru(src, logp, `Got Attachment instance`);
-        if (isCloudAttachment(src))
-            return logPassthru(await convertCloudAttachmentToAttachment(src, destination.channel_id!, destination.id), logp, "Got MessageCreateCloudAttachment contents");
+        if (isCloudAttachment(src)) {
+            const result = logPassthru(await convertCloudAttachmentToAttachment(src, destination.channel_id!, destination.id), logp, "Got MessageCreateCloudAttachment contents");
+
+            result.flags = 0 as AttachmentFlags;
+            result.flags &= (src.is_clip ? 1 : 0) * (AttachmentFlags.IS_CLIP as number);
+            result.flags &= (src.is_remix ? 1 : 0) * (AttachmentFlags.IS_REMIX as number);
+            result.flags &= (src.is_thumbnail ? 1 : 0) * (AttachmentFlags.IS_THUMBNAIL as number);
+            result.flags &= (src.is_spoiler ? 1 : 0) * (AttachmentFlags.IS_SPOILER as number);
+            return logPassthru(result, logp, "Got MessageCreateCloudAttachment contents");
+        }
+        if (isInternalCdnAttachment(src)) {
+            const result = Attachment.create({
+                ...src,
+            });
+
+            // result.flags = 0 as AttachmentFlags;
+            // result.flags &= (src.is_clip ? 1 : 0) * (AttachmentFlags.IS_CLIP as number);
+            // result.flags &= (src.is_remix ? 1 : 0) * (AttachmentFlags.IS_REMIX as number);
+            // result.flags &= (src.is_thumbnail ? 1 : 0) * (AttachmentFlags.IS_THUMBNAIL as number);
+            // result.flags &= (src.is_spoiler ? 1 : 0) * (AttachmentFlags.IS_SPOILER as number);
+            return result;
+        }
         throw new Error(logp + " Unhandled attachment: " + JSON.stringify(src));
     });
 
@@ -615,14 +646,18 @@ export function isCloudAttachment(attachment: MessageOptionAttachment) {
     return "uploaded_filename" in attachment;
 }
 
-export async function convertCloudAttachmentToAttachment(cAtt: MessageCreateCloudAttachment, destinationChannelId: string, destinationMessageId: string) {
-    const attEnt = await CloudAttachment.findOneOrFail({
+export function isInternalCdnAttachment(attachment: MessageOptionAttachment) {
+    return "url" in attachment;
+}
+
+export async function convertCloudAttachmentToAttachment(cloudAttachmentReference: MessageCreateCloudAttachment, destinationChannelId: string, destinationMessageId: string) {
+    const cloudAttachment = await CloudAttachment.findOneOrFail({
         where: {
-            uploadFilename: cAtt.uploaded_filename,
+            uploadFilename: cloudAttachmentReference.uploaded_filename,
         },
     });
 
-    const cloneResponse = await fetch(`${Config.get().cdn.endpointPrivate}/attachments/${attEnt.uploadFilename}/clone_to_message/${destinationMessageId}`, {
+    const cloneResponse = await fetch(`${Config.get().cdn.endpointPrivate}/attachments/${cloudAttachment.uploadFilename}/clone_to_message/${destinationMessageId}`, {
         method: "POST",
         headers: {
             signature: Config.get().security.requestSignature || "",
@@ -630,21 +665,29 @@ export async function convertCloudAttachmentToAttachment(cAtt: MessageCreateClou
     });
 
     if (!cloneResponse.ok) {
-        console.error(`[Message] Failed to clone attachment ${attEnt.userFilename} to message ${destinationMessageId}`);
+        console.error(`[Message] Failed to clone attachment ${cloudAttachment.userFilename} to message ${destinationMessageId}`);
         throw new HTTPError("Failed to process attachment: " + (await cloneResponse.text()), 500);
     }
 
     const cloneRespBody = (await cloneResponse.json()) as { success: boolean; new_path: string };
 
     const realAtt = Attachment.create({
-        filename: attEnt.userFilename,
-        size: attEnt.size,
-        height: attEnt.height,
-        width: attEnt.width,
-        content_type: attEnt.contentType || attEnt.userOriginalContentType,
         channel_id: destinationChannelId,
         message_id: destinationMessageId,
+
+        filename: cloudAttachment.userFilename,
+        size: cloudAttachment.size,
+        height: cloudAttachment.height,
+        width: cloudAttachment.width,
+        content_type: cloudAttachment.contentType || cloudAttachment.userOriginalContentType,
+
+        title: cloudAttachmentReference.title,
+        duration_secs: cloudAttachmentReference.duration_secs,
+        clip_created_at: cloudAttachmentReference.clip_created_at,
+        description: cloudAttachmentReference.description,
+        waveform: cloudAttachmentReference.waveform,
     });
+
     console.log("[Message] Converted cloud attachment to", realAtt);
     return realAtt;
 }
@@ -735,18 +778,21 @@ async function handleMessageMentionsAsync(message: Message) {
                 mention_roles: true,
             },
         });
+
         if (referencedMessage && referencedMessage.author_id !== message.author_id) {
-            message.mentions.push(
-                // @ts-expect-error it does not like the .toPublicUser() lol
-                (await User.findOne({ where: { id: referencedMessage.author_id } }))!.toPublicUser(),
-            );
+            const user = await User.findOne({ where: { id: referencedMessage.author_id } });
+            if (user) message.mentions.push(user);
+        }
+
+        if (message.embeds[0]?.type === EmbedType.poll_result) {
+            const user = await User.findOne({ where: { id: message.author_id } });
+            if (user) message.mentions.push(user);
         }
 
         if (message.message_reference.type === MessageReferenceType.FORWARD) {
             message.type = MessageType.DEFAULT;
 
             if (message.referenced_message) {
-                // TODO: mention_roles and mentions arrays - not needed it seems, but discord still returns that
                 message.message_snapshots = [message.referenced_message.toSnapshot()];
             }
         }
@@ -814,14 +860,12 @@ async function handleMessageMentionsAsync(message: Message) {
         }
     };
 
-    if ((message.flags & (1 << 6)) !== 0) {
+    if ((message.flags & Number(MessageFlags.FLAGS.EPHEMERAL)) !== 0) {
         // ephemeral messages
         const id = message.interaction_metadata?.user_id;
         if (id) {
             let pinged = mention_everyone || channel.type === ChannelType.DM || channel.type === ChannelType.GROUP_DM;
             if (!pinged) pinged = !!message.mentions.find((user) => user.id === id);
-            // TODO: can we somehow rewrite this into an In(...) query?
-            if (!pinged) pinged = !!(await Member.find({ where: { id, roles: Or(...message.mention_roles.map(({ id }) => Equal(id))) } }));
             if (pinged) {
                 //stuff
             }

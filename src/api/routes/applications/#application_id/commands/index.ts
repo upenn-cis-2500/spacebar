@@ -18,29 +18,44 @@
 
 import { Request, Response, Router } from "express";
 import { IsNull } from "typeorm";
-import { ApplicationCommandCreateSchema, ApplicationCommandSchema } from "@spacebar/schemas";
-import { route } from "@spacebar/api/util/handlers/route";
+import { ApplicationCommandCreateSchema, ApplicationCommandListResponse, ApplicationCommandSchema } from "@spacebar/schemas";
+import { route } from "@spacebar/api/middlewares";
 import { Application, ApplicationCommand } from "@spacebar/database";
-import { FieldErrors, Snowflake } from "@spacebar/util";
+import { Config, FieldErrors, Snowflake } from "@spacebar/util";
 
 const router = Router({ mergeParams: true });
 
-router.get("/", route({}), async (req: Request, res: Response) => {
-    const applicationExists = await Application.exists({ where: { id: req.params.application_id as string } });
+router.get(
+    "/",
+    route({
+        responses: {
+            200: {
+                body: "ApplicationCommandListResponse",
+            },
+        },
+    }),
+    async (req: Request, res: Response) => {
+        const applicationExists = await Application.exists({ where: { id: req.params.application_id as string } });
 
-    if (!applicationExists) {
-        res.status(404).send({ code: 404, message: "Unknown application" });
-        return;
-    }
+        if (!applicationExists) {
+            res.status(404).send({ code: 404, message: "Unknown application" });
+            return;
+        }
 
-    const command = await ApplicationCommand.find({ where: { application_id: req.params.application_id as string } });
-    res.send(command);
-});
+        const commands = await ApplicationCommand.find({ where: { application_id: req.params.application_id as string } });
+        res.send(commands.map((c) => c.toApplicationCommandResponse(req.user.settings?.locale)) satisfies ApplicationCommandListResponse);
+    },
+);
 
 router.post(
     "/",
     route({
         requestBody: "ApplicationCommandCreateSchema",
+        responses: {
+            200: {
+                body: "ApplicationCommandResponse",
+            },
+        },
     }),
     async (req: Request, res: Response) => {
         const applicationExists = await Application.exists({ where: { id: req.params.application_id as string } });
@@ -56,18 +71,16 @@ router.post(
             body.type = 1;
         }
 
-        if (body.name.trim().length < 1 || body.name.trim().length > 32) {
-            // TODO: configurable?
+        if (body.name.trim().length < 1 || body.name.trim().length > Config.get().limits.application.commandLimits.maxNameLength) {
             throw FieldErrors({
                 name: {
                     code: "BASE_TYPE_BAD_LENGTH",
-                    message: `Must be between 1 and 32 in length.`,
+                    message: `Must be between 1 and ${Config.get().limits.application.commandLimits.maxNameLength} in length.`,
                 },
             });
         }
 
-        const commandForDb: ApplicationCommandSchema = {
-            application_id: req.params.application_id as string,
+        const commandForDb: Partial<ApplicationCommand> = {
             name: body.name.trim(),
             name_localizations: body.name_localizations,
             description: body.description?.trim() || "",
@@ -87,13 +100,23 @@ router.post(
         const commandExists = await ApplicationCommand.exists({ where: { application_id: req.params.application_id as string, name: body.name.trim() } });
 
         if (commandExists) {
-            await ApplicationCommand.update({ application_id: req.params.application_id as string, name: body.name.trim() }, commandForDb);
+            await ApplicationCommand.update({ application_id: req.params.application_id as string, name: body.name.trim(), guild_id: IsNull() }, commandForDb);
         } else {
             commandForDb.id = Snowflake.generate(); // Have to be done that way so the id doesn't change
-            await ApplicationCommand.save(commandForDb);
+            await ApplicationCommand.save({
+                ...commandForDb,
+                application_id: req.params.application_id as string,
+            });
         }
 
-        res.send(body);
+        const resultingCommand = await ApplicationCommand.findOneOrFail({
+            where: {
+                application_id: req.params.application_id as string,
+                name: body.name.trim(),
+                version: commandForDb.version,
+            },
+        });
+        res.send(resultingCommand.toApplicationCommandResponse());
     },
 );
 
@@ -101,6 +124,11 @@ router.put(
     "/",
     route({
         requestBody: "BulkApplicationCommandCreateSchema",
+        responses: {
+            200: {
+                body: "ApplicationCommandListResponse",
+            },
+        },
     }),
     async (req: Request, res: Response) => {
         const applicationExists = await Application.exists({ where: { id: req.params.application_id as string } });
@@ -122,23 +150,23 @@ router.put(
             await ApplicationCommand.delete({ application_id: req.params.application_id as string, guild_id: IsNull(), id: command.id });
         }
 
+        const resultingCommands: ApplicationCommand[] = [];
+
         for (const command of body) {
             if (!command.type) {
                 command.type = 1;
             }
 
-            if (command.name.trim().length < 1 || command.name.trim().length > 32) {
-                // TODO: configurable?
+            if (command.name.trim().length < 1 || command.name.trim().length > Config.get().limits.application.commandLimits.maxNameLength) {
                 throw FieldErrors({
                     name: {
                         code: "BASE_TYPE_BAD_LENGTH",
-                        message: `Must be between 1 and 32 in length.`,
+                        message: `Must be between 1 and ${Config.get().limits.application.commandLimits.maxNameLength} in length.`,
                     },
                 });
             }
 
-            const commandForDb: ApplicationCommandSchema = {
-                application_id: req.params.application_id as string,
+            const commandForDb: Partial<ApplicationCommand> = {
                 name: command.name.trim(),
                 name_localizations: command.name_localizations,
                 description: command.description?.trim() || "",
@@ -156,16 +184,25 @@ router.put(
             };
 
             const commandExists = await ApplicationCommand.exists({ where: { application_id: req.params.application_id as string, name: command.name.trim() } });
+            const commandKey = { application_id: req.params.application_id as string, name: command.name.trim(), guild_id: IsNull() };
 
             if (commandExists) {
-                await ApplicationCommand.update({ application_id: req.params.application_id as string, name: command.name.trim() }, commandForDb);
+                await ApplicationCommand.update(commandKey, commandForDb);
             } else {
                 commandForDb.id = Snowflake.generate(); // Have to be done that way so the id doesn't change
-                await ApplicationCommand.save(commandForDb);
+                await ApplicationCommand.save({
+                    ...commandForDb,
+                    application_id: req.params.application_id as string,
+                });
             }
+
+            const resultingCommand = await ApplicationCommand.findOneOrFail({
+                where: commandKey,
+            });
+            resultingCommands.push(resultingCommand);
         }
 
-        res.send(body);
+        res.send(resultingCommands.map((c) => c.toApplicationCommandResponse()) satisfies ApplicationCommandListResponse);
     },
 );
 
